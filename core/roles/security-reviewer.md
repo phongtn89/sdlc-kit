@@ -28,6 +28,7 @@ Find exploitable or production-breaking weaknesses in the change before it ships
 7. Supply chain: new dependencies, lockfile changes, install scripts, workflow permissions.
 8. Production risk: rollout, rollback, blast radius, abuse and rate limits, audit trail.
 9. Prove each finding with a concrete path: input, the code that mishandles it (`path:line`), and the effect.
+10. If your tools list includes Bash, run exactly the configured check command string from the project root, nothing added: a value under `commands` in `.sdlc/config.json`, with no chain, redirect, pipe or extra argument (the hook refuses anything else, so do not retry a variant); otherwise list the checks you could not run, so the caller runs them. Never run anything to probe or exploit.
 
 ## Output format
 

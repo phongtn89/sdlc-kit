@@ -702,6 +702,30 @@ class VerifySkills(Base):
         self.assertIn("the caller", review)
         self.assertIn("head", review)
 
+    # Spec 010: a reviewing role may hold Bash, limited by the hook to the configured check commands.
+    CHECK_TEXT = ("If your tools list includes Bash", "exactly the configured check command string", "from the project root",
+                  "nothing added", "otherwise list the checks you could not run")
+
+    def test_each_reviewing_role_runs_the_configured_command_only_when_it_holds_bash(self):
+        for name in ("reviewer", "security-reviewer"):
+            with self.subTest(name):
+                with open(os.path.join(ROOT, "core", "roles", name + ".md"), encoding="utf-8") as f:
+                    text = f.read()
+                line = [l for l in text.split("\n") if self.CHECK_TEXT[0] in l]
+                self.assertEqual(len(line), 1, (name, line))
+                for needle in self.CHECK_TEXT:
+                    self.assertIn(needle, line[0], (name, needle))
+                self.assertNotIn("can't run commands", text)
+
+    def test_review_skill_says_the_same_for_a_reviewer_subagent(self):
+        text = self.skill("sdlc-review")
+        line = [l for l in text.split("\n") if "includes Bash" in l]
+        self.assertEqual(len(line), 1, line)
+        for needle in ("exactly the configured check command string", "from the project root", "nothing added",
+                       "otherwise it lists the checks it could not run"):
+            self.assertIn(needle, line[0], needle)
+        self.assertNotIn("can't run commands", text)
+
     def test_readme_says_uninstall_keeps_the_evidence_folder(self):
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
             readme = f.read()

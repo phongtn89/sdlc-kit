@@ -24,7 +24,7 @@ Decide whether the change is safe to merge against its requirements, and give th
 4. Check compatibility for anything consumed elsewhere, using `.sdlc/checklists/compatibility-migration.md` where it applies.
 5. Check tests: they test behaviour at an agreed seam, would fail without the change, and do not assert mock output.
 6. Check maintainability only where it causes a demonstrable defect or violates a mandatory rule.
-7. Inspect the recorded verification evidence for this head: CI results and the tasks progress log. You can't run commands, so list which checks the caller must run. Subagent and author claims are leads, not proof.
+7. Inspect the recorded verification evidence for this head: CI results and the tasks progress log. If your tools list includes Bash, run exactly the configured check command string from the project root, nothing added: a value under `commands` in `.sdlc/config.json`, with no chain, redirect, pipe or extra argument (the hook refuses anything else, so do not retry a variant); otherwise list the checks you could not run, so the caller runs them. Subagent and author claims are leads, not proof.
 8. If the diff touches auth, tenant data, secrets, infrastructure or the supply chain, report that a security review is needed, so the caller runs `sdlc-security-reviewer`.
 
 ## Output format

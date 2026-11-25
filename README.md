@@ -120,6 +120,16 @@ Known gaps (the hooks are a guard rail, not a sandbox):
 - Each push is judged against this project's `verify` record, also when it targets another folder (`git -C ../other push`).
 - An agent can still edit `.claude/settings.json`, `.sdlc/lock.json`, `.sdlc/config.json` or the evidence record (`.sdlc/evidence/verify.json`). `sdlc check` reports an edit to the kit's entries in the first; the others are caught only in review.
 
+### Reviewer check commands
+
+With `enforce` on, a project on Claude Code and at least one usable command under `commands` (`test`, `lint`, `typecheck`, `build` or `integration`), `sdlc update` renders `sdlc-reviewer` and `sdlc-security-reviewer` with `tools: Read, Grep, Glob, Bash`. The kit's bash hook then limits that shell: the reviewer may run a configured command string exactly, from the project root, with nothing added (no chain, redirect, pipe or extra argument), and the hook answers with an explicit allow so it runs without an approval prompt. Anything else either role runs is refused, and so is every command while `enforce` is off, in a workspace config, with the sandbox switched off, or when the config or `.sdlc/lock.json` cannot be read. The main session is unchanged.
+
+- The configured commands are trusted not to write. Their code and the config come from the tree under review, so do not use this for untrusted branches: the same branch can change `commands`, the tests they run, `.claude/settings.json` and `.claude/agents/*.md`, and can also delete `.sdlc/lock.json`.
+- The limit exists only while the kit folder, the hook entry and `enforce` are intact. If the bash entry is missing or edited, `sdlc update` renders the roles without `Bash` again, and `sdlc check` reports a role file that still lists `Bash` (`DRIFT .claude/agents/<role>.md: lists Bash and the bash hook entry is not intact`), also one the lock no longer records. `update` prints a `NOTE` for a hand-edited role file it leaves alone, and `uninstall` can leave such a file behind, still listing `Bash`: delete it.
+- A reviewer started by another sub-agent is not verified: the host may not report its role to the hook.
+- A reviewer's run does not replace `sdlc verify`: the push gate still needs the evidence record.
+- It needs `enforce` and Claude Code on POSIX (`sh`). GitHub Copilot is unchanged: its reviewers stay `['read', 'search']`.
+
 ### CI for any host
 
 `adapters/ci/sdlc-gates.yml` is a GitHub Actions workflow that runs the same gates on every pull request: `sdlc check`, `sdlc verify`, `sdlc gate green-at-head`, and, for a branch named `NNN-…` with a spec folder, `sdlc gate approved` and `sdlc gate evidence-for-ticks`. It is the required-check route for GitHub Copilot, which has no hooks, and a second line behind the Claude Code hooks. It is not rendered by `install`: copy it to `.github/workflows/`, set the kit's `repository` and a pinned `ref` (a tag or commit, never a branch), and, if the kit repository is private, a read-only token as the secret `SDLC_KIT_TOKEN`. Then make the job `gates` a required check; branch protection is set by the repository owner, outside the kit.
@@ -130,7 +140,7 @@ Known gaps (the hooks are a guard rail, not a sandbox):
 - It cannot see an unapproved edit that never reaches a commit, or a shell edit; those stay with the hooks and with review.
 - For another CI system, run the same commands in the same order.
 
-Design and the pinned host format: `specs/006-enforcement-hooks/`, `docs/adr/0003-enforcement-model.md`.
+Design and the pinned host format: `specs/006-enforcement-hooks/`, `specs/010-reviewer-checks/`, `docs/adr/0003-enforcement-model.md`.
 
 ## Multi-repo workspace
 

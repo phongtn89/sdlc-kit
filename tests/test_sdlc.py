@@ -867,6 +867,40 @@ class HookDocs(unittest.TestCase):
         for needle in (".claude/settings.json", "enforce", "lock"):
             self.assertIn(needle, row[0])
 
+    # Spec 010: the reviewing roles' check commands.
+    def test_readme_says_what_a_reviewer_may_run_and_its_limits(self):
+        body = self.section(self.text("README.md"), "Enforcement (opt-in)")
+        m = re.search(r"^### Reviewer check commands\n(.*?)(?=^### |\Z)", body, re.M | re.S)
+        self.assertIsNotNone(m, "a Reviewer check commands subsection")
+        sub = m.group(1)
+        for needle in ("`sdlc-reviewer`", "`sdlc-security-reviewer`", "exactly", "from the project root",
+                       "trusted not to write", "the tree under review", "untrusted branches",
+                       "`.claude/settings.json`", "`.claude/agents/*.md`", "`uninstall`", "still lists `Bash`",
+                       "`.sdlc/lock.json`", "started by another sub-agent", "does not replace `sdlc verify`",
+                       "`enforce`", "POSIX", "kit folder", "hook entry", "Copilot", "unchanged", "`sdlc check`"):
+            self.assertIn(needle, sub, needle)
+
+    def test_rendering_documents_the_reviewers_bash(self):
+        text = self.text("adapters", "RENDERING.md")
+        row = [l for l in text.split("\n") if l.startswith("| `core/roles/<role>.md`")]
+        self.assertEqual(len(row), 1)
+        self.assertIn("`checks`", row[0])
+        line = [l for l in text.split("\n") if "checks: true" in l and "Bash" in l]
+        self.assertEqual(len(line), 1, line)
+        for needle in ("enforce", "bash hook", "commands"):
+            self.assertIn(needle, line[0], needle)
+
+    def test_adr_0003_has_the_spec_010_addendum_and_keeps_its_table(self):
+        adr = self.text("docs", "adr", "0003-enforcement-model.md")
+        row = [l for l in adr.split("\n") if l.startswith("| Reviewer able to write")]
+        self.assertEqual(row, ["| Reviewer able to write | Level 2 | Read-only roles are already rendered as tool allow-lists "
+                               "(`tools: Read, Grep, Glob`); E2.1 may add allow-listed check commands | done; E2.1 |"])
+        m = re.search(r"^## Addendum 2026-11-07: reviewer check commands \(spec 010\)\n(.*)\Z", adr, re.M | re.S)
+        self.assertIsNotNone(m, "the addendum is the last section")
+        for needle in ("level 3", "fails closed", "blocks only on a gate result that is computed",
+                       "specs/010-reviewer-checks"):
+            self.assertIn(needle, m.group(1), needle)
+
     def test_design_and_adr_point_at_spec_006(self):
         design = self.text("DESIGN.md")
         self.assertIn("specs/006-enforcement-hooks", design)

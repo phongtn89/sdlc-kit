@@ -7,7 +7,7 @@ How `bin/sdlc` turns kit sources into files inside a project. This file is the s
 | Source | Format |
 |---|---|
 | `core/skills/<name>/SKILL.md` (+ any sibling files) | Frontmatter: `name` (= folder name), `description` (≤1024 chars), optional `argument-hint`, `user-invocable` (bool, default true), `disable-model-invocation` (bool, default false) |
-| `core/roles/<role>.md` | Frontmatter: `name` (= file stem), `description`, `access` (`read-only` or `full`); body = instructions |
+| `core/roles/<role>.md` | Frontmatter: `name` (= file stem), `description`, `access` (`read-only` or `full`), optional `checks` (`true` or `false`, only on a read-only role); body = instructions |
 | `core/constitution.md`, `core/principles/*.md`, `core/checklists/*.md`, `core/templates/*.md` | Plain markdown, copied |
 | `modules/<module>/{skills,roles,checklists,templates}/` | Same formats as core; installed only with `--modules <module>` |
 | `modules/<module>/rules.md` (optional) | Plain markdown, ≤ 30 lines: the module's rules for the managed block (see Managed blocks) |
@@ -44,6 +44,7 @@ Claude (`.claude/agents/sdlc-<P>.md`):
 name: sdlc-<P>
 description: <description>
 tools: Read, Grep, Glob            # access: read-only
+tools: Read, Grep, Glob, Bash      # checks: true, only when enforce is true, the bash hook entry is intact in .claude/settings.json and a commands value verify runs is set (spec 010)
 # (no tools key)                   # access: full → inherits all tools
 model: <models.json claude[<P>], overridable by config.json models.claude[<P>]>
 ---

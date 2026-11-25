@@ -48,3 +48,7 @@ Level 0 and 1 stay in the skills and templates for every host.
 - **Prose only (status quo):** no cost, and the evidence above says it drifts.
 - **On by default:** stronger, but a surprise for existing installs.
 - **Rust or another compiled gate:** raised and deferred; tamper resistance is reachable in Python through decision 3.
+
+## Addendum 2026-11-07: reviewer check commands (spec 010)
+
+The reviewing roles (`sdlc-reviewer`, `sdlc-security-reviewer`) also get level 3 on Claude Code: with `enforce` on and a configured check command, they are rendered with `Bash`, and the kit's bash hook limits that shell to the configured `commands` values, exactly, with an explicit allow (`specs/010-reviewer-checks/`). For those two roles the hook fails closed: it refuses when the config or lock cannot be read, `enforce` is off, a workspace is configured, the sandbox is switched off or an error occurs. This is a deliberate departure from "v1 blocks only on a gate result that is computed, never on a guess": the roles' tools list carries a shell that only the hook limits, so letting a call through on doubt would make the reviewer able to write. The main session keeps the original rule. The table above stays as written; its last row is now met at level 2 plus level 3 for Claude Code, and at level 2 alone for Copilot.

@@ -95,8 +95,9 @@ class Project(unittest.TestCase):
         git(self.d, "commit", "-q", "-m", msg)
         return git(self.d, "rev-parse", "--short", "HEAD")
 
-    def hook(self, name, payload):
-        """Standard output of the entry rendered into .claude/settings.json for hook `name`; the exit code must be 0."""
+    def hook(self, name, payload, raw=None):
+        """Standard output of the entry rendered into .claude/settings.json for hook `name`; the exit code must be 0.
+        `raw`: the exact input text to send instead of `payload` (its tool must still match the entry)."""
         with open(os.path.join(self.d, ".claude", "settings.json"), encoding="utf-8") as f:
             settings = json.load(f)
         found = [(event, g, h["command"]) for event, groups in settings["hooks"].items() for g in groups
@@ -108,7 +109,7 @@ class Project(unittest.TestCase):
         if event == "PreToolUse":
             self.assertRegex(payload["tool_name"], r"^(?:%s)$" % group.get("matcher", ""), "matcher of %s" % name)
         payload = dict(payload, cwd=self.d)
-        p = subprocess.run(["sh", "-c", command], input=json.dumps(payload), cwd=self.d, capture_output=True, text=True,
+        p = subprocess.run(["sh", "-c", command], input=raw if raw is not None else json.dumps(payload), cwd=self.d, capture_output=True, text=True,
                            env=clean_env(CLAUDE_PROJECT_DIR=self.d), timeout=60)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p.stdout.strip()
@@ -356,7 +357,7 @@ class ReviewerAbleToWrite(Project):
     def test_anything_else_a_reviewing_role_runs_is_refused(self):
         for role in self.ROLES:
             for command in ("true; touch x", "true && touch x", "true > out.txt", "true | tee x", "true extra",
-                            "$(true)", "git status", "touch x", "python3 -c 1", ""):
+                            "$(true)", "git status", "touch x", "python3 -c 1", "", "\ftrue", "true\v"):
                 with self.subTest(role=role, command=command):
                     self.assertTrue(denied(self.as_role(command, role)), command)
 
@@ -364,13 +365,26 @@ class ReviewerAbleToWrite(Project):
         out = self.push("git status")
         self.assertFalse(denied(out), out)
         self.assertFalse(self.allowed(out), out)  # silent: the host's own permission rules decide
-        explorer = self.as_role("git status", "sdlc-explorer")  # not a reviewing role: the main-session rules
-        self.assertFalse(denied(explorer), explorer)
+        for other in ("sdlc-explorer", "sdlc-code-reviewer", "reviewer"):  # only the two reviewing roles are limited
+            out = self.as_role("git status", other)
+            self.assertFalse(denied(out), (other, out))
+
+    def test_input_too_large_with_the_role_after_the_command_is_refused(self):
+        # Review B1 of spec 010: the host sends agent_type after tool_input (tests/fixtures/hooks/agent-bash.json).
+        command = "touch x # " + "x" * (1 << 20)
+        for role in self.ROLES:
+            for spelled in (role, role.replace("-", "\\u002d")):
+                with self.subTest(spelled):
+                    raw = ('{"hook_event_name": "PreToolUse", "cwd": %s, "tool_name": "Bash", "tool_input": {"command": %s}, '
+                           '"agent_id": "a-1", "agent_type": "%s"}' % (json.dumps(self.d), json.dumps(command), spelled))
+                    out = self.hook("bash", {"tool_name": "Bash"}, raw=raw)
+                    self.assertTrue(denied(out), out[:200])
 
     def test_the_sandbox_flag_is_refused_even_with_the_exact_command(self):
         for role in self.ROLES:
             with self.subTest(role):
-                self.assertTrue(denied(self.as_role("true", role, dangerouslyDisableSandbox=True)), role)
+                for flag in (True, 1, "yes"):
+                    self.assertTrue(denied(self.as_role("true", role, dangerouslyDisableSandbox=flag)), (role, flag))
 
     def test_turning_enforce_off_without_update_refuses_the_roles(self):
         self.config(enforce=False, commands={"test": "true"})  # the role file still lists Bash until the next update
@@ -431,6 +445,22 @@ class ReviewerAbleToWrite(Project):
         self.assertIn("# sdlc-kit:bash", self.read(".claude/settings.json"))  # the entry stayed, intact
         for name in ("reviewer", "security-reviewer"):
             self.assertEqual(self.tools(".claude/agents/sdlc-%s.md" % name), "Read, Grep, Glob")
+
+    def test_hooks_switched_off_in_the_local_settings_give_no_bash(self):
+        self.write(".claude/settings.local.json", '{"disableAllHooks": true}')
+        self.assertEqual(sdlc("update", self.d)[0], 0)
+        for name in ("reviewer", "security-reviewer"):
+            self.assertEqual(self.tools(".claude/agents/sdlc-%s.md" % name), "Read, Grep, Glob")
+
+    def test_a_failed_role_write_never_leaves_bash_without_the_entry(self):
+        role = os.path.join(self.d, ".claude", "agents", "sdlc-reviewer.md")
+        os.chmod(role, 0o444)
+        self.addCleanup(os.chmod, role, 0o644)
+        self.config(enforce=False, commands={"test": "true"})
+        self.assertNotEqual(sdlc("update", self.d)[0], 0)
+        self.assertIn("Bash", self.tools(".claude/agents/sdlc-reviewer.md"))
+        self.assertTrue(os.path.isfile(os.path.join(self.d, ".claude", "settings.json")), "the entry went first")
+        self.assertIn("# sdlc-kit:bash", self.read(".claude/settings.json"))
 
     def test_enforce_off_with_commands_renders_no_bash_at_install(self):
         project = os.path.join(self._tmp.name, "off")

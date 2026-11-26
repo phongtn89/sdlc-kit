@@ -1586,6 +1586,15 @@ class BashEntryOk(unittest.TestCase):
     def test_an_intact_entry_is_ok(self):
         self.assertTrue(self.ok(self.text()))
 
+    def test_hooks_switched_off_in_the_local_settings_file_are_not_ok(self):
+        # Review B2 of spec 010: the host also reads disableAllHooks from .claude/settings.local.json.
+        import sdlc_hooks
+        for local, ok in ((None, True), ("{}", True), ('{"disableAllHooks": false}', True),
+                          ('{"disableAllHooks": true}', False), ('{"disableAllHooks": 1}', False),
+                          ("{not json", False), ("[]", False)):
+            with self.subTest(local):
+                self.assertEqual(sdlc_hooks.bash_entry_ok(self.text(), self.KIT, local), ok)
+
     def test_a_missing_file_or_text_that_cannot_be_used_is_not_ok(self):
         for text in (None, "", "{not json", "[]", '{"hooks": []}', '{"hooks": {"PreToolUse": [1]}}', "null"):
             with self.subTest(repr(text)):
@@ -1968,6 +1977,52 @@ class RoleDrift(RoleFiles):
                 self.assertEqual(code, 1, out + err)
                 self.assertIn(self.drift_line("reviewer"), out.splitlines())
 
+    def test_hooks_switched_off_locally_render_no_bash_and_check_reports_it(self):
+        self.config(enforce=True, commands={"test": "true"})
+        self.install("--targets", "claude")
+        self.reviewers(self.WITH_BASH)
+        self.write('{"disableAllHooks": true}', ".claude", "settings.local.json")
+        code, out, err = run("check", self.d)
+        self.assertEqual(code, 1, out + err)
+        for name in self.REVIEWERS:
+            self.assertIn(self.drift_line(name), out.splitlines())
+        code, out, err = self.update()
+        self.assertEqual(code, 0, out + err)
+        self.reviewers(self.READ)
+        self.assertEqual(run("check", self.d)[:2], (0, "ok\n"))
+        self.write("{}", ".claude", "settings.local.json")
+        self.update()
+        self.reviewers(self.WITH_BASH)
+
+    def test_a_local_settings_file_that_cannot_be_read_counts_as_hooks_off(self):
+        # Review pass 2 of spec 010: a directory or an unreadable file is not taken as absent.
+        self.config(enforce=True, commands={"test": "true"})
+        self.install("--targets", "claude")
+        local = self.path(".claude", "settings.local.json")
+        os.mkdir(local)
+        self.update()
+        self.reviewers(self.READ)
+        os.rmdir(local)
+        self.update()
+        self.reviewers(self.WITH_BASH)
+        self.write("{}", ".claude", "settings.local.json")
+        os.chmod(local, 0)
+        self.addCleanup(os.chmod, local, 0o644)
+        self.update()
+        self.reviewers(self.READ)
+
+    def test_roles_lose_bash_before_the_entry_is_removed(self):
+        # Review A1 of spec 010: a failed role write must not leave Bash with no hook entry.
+        self.config(enforce=True, commands={"test": "true"})
+        self.install("--targets", "claude")
+        role = self.path(".claude", "agents", "sdlc-reviewer.md")
+        os.chmod(role, 0o444)
+        self.addCleanup(os.chmod, role, 0o644)
+        self.config(enforce=False, commands={"test": "true"})
+        code, out, err = self.update()
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("# sdlc-kit:bash", self.read(".claude", "settings.json"))
+
     def test_check_reads_a_role_file_the_lock_does_not_record(self):
         self.config(enforce=True, commands={"test": "true"})
         self.install("--targets", "copilot")
@@ -1986,6 +2041,10 @@ class RoleDrift(RoleFiles):
                              ("---\ntools: [Read, Bash]\n---\n", True),
                              ("---\ntools:\n  - Read\n  - Bash\nmodel: x\n---\n", True),
                              ("---\r\ntools: Read, Bash\r\n---\r\n", True),
+                             ('---\n"tools": Read, Bash\n---\n', True),
+                             ("---\ntools : Read, Bash\n---\n", True),
+                             ("\ufeff---\ntools: Read, Bash\n---\n", True),
+                             ("---\ntools:\n# one comment\n  - Bash\n---\n", True),
                              ("---\ndescription: never runs Bash\ntools: Read, Grep\n---\nBash in the body\n", False),
                              ("---\ntools: Read, BashLike\n---\n", False),
                              ("no front matter, tools: Bash\n", False),

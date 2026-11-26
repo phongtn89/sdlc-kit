@@ -44,7 +44,7 @@ Claude (`.claude/agents/sdlc-<P>.md`):
 name: sdlc-<P>
 description: <description>
 tools: Read, Grep, Glob            # access: read-only
-tools: Read, Grep, Glob, Bash      # checks: true, only when enforce is true, the bash hook entry is intact in .claude/settings.json and a commands value verify runs is set (spec 010)
+tools: Read, Grep, Glob, Bash      # checks: true, only for the claude target with enforce true and no repos, the bash hook entry intact in .claude/settings.json, disableAllHooks not set there or in .claude/settings.local.json, and a commands value verify runs is set (spec 010)
 # (no tools key)                   # access: full → inherits all tools
 model: <models.json claude[<P>], overridable by config.json models.claude[<P>]>
 ---

@@ -887,7 +887,8 @@ class HookDocs(unittest.TestCase):
         self.assertIn("`checks`", row[0])
         line = [l for l in text.split("\n") if "checks: true" in l and "Bash" in l]
         self.assertEqual(len(line), 1, line)
-        for needle in ("enforce", "bash hook", "commands"):
+        for needle in ("enforce", "bash hook", "commands", "disableAllHooks", ".claude/settings.local.json", "repos",
+                       "claude target"):
             self.assertIn(needle, line[0], needle)
 
     def test_adr_0003_has_the_spec_010_addendum_and_keeps_its_table(self):

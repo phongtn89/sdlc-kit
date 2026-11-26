@@ -381,13 +381,14 @@ def hooks_module():
 
 def lists_bash(text):
     """Whether a role file's front matter names Bash under its tools key, in any YAML form (spec 010)."""
-    m = re.match(r"---\n(.*?)\n---(?:\n|$)", text.replace("\r\n", "\n"), re.S)
+    m = re.match(r"---\n(.*?)\n---(?:\n|$)", text.lstrip("\ufeff").replace("\r\n", "\n"), re.S)
     lines = m.group(1).split("\n") if m else []
     for i, line in enumerate(lines):
-        if line.startswith("tools:"):
-            value = [line[len("tools:"):]]
+        key = re.match(r"""^["']?tools["']?[ \t]*:(.*)$""", line)
+        if key:
+            value = [key.group(1)]
             for nxt in lines[i + 1:]:
-                if nxt[:1] not in (" ", "\t", "-"):
+                if nxt[:1] not in (" ", "\t", "-", "#"):
                     break
                 value.append(nxt)
             return "Bash" in re.findall(r"\w+", " ".join(value))

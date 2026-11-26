@@ -1994,6 +1994,23 @@ class RoleDrift(RoleFiles):
         self.update()
         self.reviewers(self.WITH_BASH)
 
+    def test_a_local_settings_file_that_cannot_be_read_counts_as_hooks_off(self):
+        # Review pass 2 of spec 010: a directory or an unreadable file is not taken as absent.
+        self.config(enforce=True, commands={"test": "true"})
+        self.install("--targets", "claude")
+        local = self.path(".claude", "settings.local.json")
+        os.mkdir(local)
+        self.update()
+        self.reviewers(self.READ)
+        os.rmdir(local)
+        self.update()
+        self.reviewers(self.WITH_BASH)
+        self.write("{}", ".claude", "settings.local.json")
+        os.chmod(local, 0)
+        self.addCleanup(os.chmod, local, 0o644)
+        self.update()
+        self.reviewers(self.READ)
+
     def test_roles_lose_bash_before_the_entry_is_removed(self):
         # Review A1 of spec 010: a failed role write must not leave Bash with no hook entry.
         self.config(enforce=True, commands={"test": "true"})
@@ -2024,6 +2041,10 @@ class RoleDrift(RoleFiles):
                              ("---\ntools: [Read, Bash]\n---\n", True),
                              ("---\ntools:\n  - Read\n  - Bash\nmodel: x\n---\n", True),
                              ("---\r\ntools: Read, Bash\r\n---\r\n", True),
+                             ('---\n"tools": Read, Bash\n---\n', True),
+                             ("---\ntools : Read, Bash\n---\n", True),
+                             ("\ufeff---\ntools: Read, Bash\n---\n", True),
+                             ("---\ntools:\n# one comment\n  - Bash\n---\n", True),
                              ("---\ndescription: never runs Bash\ntools: Read, Grep\n---\nBash in the body\n", False),
                              ("---\ntools: Read, BashLike\n---\n", False),
                              ("no front matter, tools: Bash\n", False),

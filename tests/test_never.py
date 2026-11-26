@@ -365,8 +365,9 @@ class ReviewerAbleToWrite(Project):
         out = self.push("git status")
         self.assertFalse(denied(out), out)
         self.assertFalse(self.allowed(out), out)  # silent: the host's own permission rules decide
-        explorer = self.as_role("git status", "sdlc-explorer")  # not a reviewing role: the main-session rules
-        self.assertFalse(denied(explorer), explorer)
+        for other in ("sdlc-explorer", "sdlc-code-reviewer", "reviewer"):  # only the two reviewing roles are limited
+            out = self.as_role("git status", other)
+            self.assertFalse(denied(out), (other, out))
 
     def test_input_too_large_with_the_role_after_the_command_is_refused(self):
         # Review B1 of spec 010: the host sends agent_type after tool_input (tests/fixtures/hooks/agent-bash.json).
@@ -382,7 +383,8 @@ class ReviewerAbleToWrite(Project):
     def test_the_sandbox_flag_is_refused_even_with_the_exact_command(self):
         for role in self.ROLES:
             with self.subTest(role):
-                self.assertTrue(denied(self.as_role("true", role, dangerouslyDisableSandbox=True)), role)
+                for flag in (True, 1, "yes"):
+                    self.assertTrue(denied(self.as_role("true", role, dangerouslyDisableSandbox=flag)), (role, flag))
 
     def test_turning_enforce_off_without_update_refuses_the_roles(self):
         self.config(enforce=False, commands={"test": "true"})  # the role file still lists Bash until the next update

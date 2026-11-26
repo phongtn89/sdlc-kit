@@ -418,6 +418,31 @@ def settings_text_or_none(target):
         return None
 
 
+LOCAL_SETTINGS_REL = ".claude/settings.local.json"
+
+
+def local_settings_text(target):
+    """The text of `.claude/settings.local.json`, where the host also reads `disableAllHooks`: None when absent, an
+    empty string (never ok) when it cannot be read (review B2 of spec 010)."""
+    try:
+        full = safe_path(target, LOCAL_SETTINGS_REL)
+        return read_text(full) if os.path.lexists(full) else None
+    except (SdlcError, OSError, UnicodeDecodeError):
+        return ""
+
+
+def settings_write(target, action, full, new, hk):
+    """Apply the settings plan; returns (written, removed)."""
+    if action == "write":
+        hk.write_atomic(full, new.encode("utf-8"))
+        return 1, 0
+    if action == "delete":
+        os.remove(full)
+        prune_dirs(target, SETTINGS_REL)
+        return 0, 1
+    return 0, 0
+
+
 def sync(target, kit, targets, modules, force, first):
     """Render into target. Returns (exit_code, report lines)."""
     old = read_lock(target) or {"files": {}, "blocks": {}}
@@ -441,7 +466,9 @@ def sync(target, kit, targets, modules, force, first):
     # The settings text this run leaves behind decides whether a reviewing role may get Bash (spec 010).
     s_after = s_new if s_action == "write" else (None if s_action == "delete" else s_text)
     cli = os.path.join(os.path.realpath(kit), "bin", "sdlc")
-    files, blocks = render(kit, targets, modules, config, hooks_ok=hk.bash_hook_ok(config, targets, s_after, cli))
+    local = local_settings_text(target)
+    entry_ok = hk.bash_entry_ok(s_after, cli, local)
+    files, blocks = render(kit, targets, modules, config, hooks_ok=hk.bash_hook_ok(config, targets, s_after, cli, local))
     if "claude" in targets:
         f_add, b_add = plan_claude_md(target, old)
         files.update(f_add)
@@ -521,7 +548,7 @@ def sync(target, kit, targets, modules, force, first):
         if rel not in blocks:
             actions.append(("unblock", rel, None))
 
-    if not hk.bash_entry_ok(s_after, cli):  # a role file left alone that still lists Bash (spec 010)
+    if not entry_ok:  # a role file left alone that still lists Bash (spec 010)
         planned = {rel: (payload if kind == "write" else None) for kind, rel, payload in actions
                    if kind in ("write", "remove")}
         for rel in roles_with_bash(target, planned):
@@ -530,15 +557,12 @@ def sync(target, kit, targets, modules, force, first):
     if not os.path.exists(os.path.join(target, ".sdlc", "config.json")):
         write_file(target, ".sdlc/config.json", read_bytes(os.path.join(kit, "adapters", "config.default.json")))
         written += 1
-    # The settings file goes first: a failed write then leaves the role files as they were, never a role with Bash and
-    # no hook entry (spec 010).
-    if s_action == "write":
-        hk.write_atomic(s_full, s_new.encode("utf-8"))
-        written += 1
-    elif s_action == "delete":
-        os.remove(s_full)
-        prune_dirs(target, SETTINGS_REL)
-        removed += 1
+    # Never a role with Bash and no hook entry after a failed write (spec 010): when the bash entry stays, the settings
+    # file goes first, so a failed role write leaves roles as they were; when it goes, the role files go first, so a
+    # failed write leaves the entry in place (review A1).
+    if entry_ok:
+        w, r = settings_write(target, s_action, s_full, s_new, hk)
+        written, removed = written + w, removed + r
     for kind, rel, payload in actions:
         if kind == "write":
             write_file(target, rel, payload)
@@ -555,6 +579,9 @@ def sync(target, kit, targets, modules, force, first):
         else:
             if drop_block(target, rel):
                 removed += 1
+    if not entry_ok:
+        w, r = settings_write(target, s_action, s_full, s_new, hk)
+        written, removed = written + w, removed + r
     lock = {"kit_version": read_text(os.path.join(kit, "VERSION")).strip(), "kit_path": os.path.realpath(kit),
             "targets": targets,
             "modules": modules, "files": new_lock_files, "blocks": new_lock_blocks}
@@ -662,7 +689,8 @@ def cmd_check(a, kit):
             s_lines = ["DRIFT %s: cannot read it: %s" % (SETTINGS_REL, e if isinstance(e, SdlcError) else e.__class__.__name__)]
         out.extend(s_lines)
         drift = drift or bool(s_lines)
-    if not hk.bash_entry_ok(settings_text_or_none(target), os.path.join(os.path.realpath(kit), "bin", "sdlc")):
+    if not hk.bash_entry_ok(settings_text_or_none(target), os.path.join(os.path.realpath(kit), "bin", "sdlc"),
+                            local_settings_text(target)):
         for rel in roles_with_bash(target):  # on disk, also unlocked: a shell no hook limits (spec 010)
             out.append("DRIFT %s: lists Bash and the bash hook entry is not intact" % rel)
             drift = True
@@ -779,7 +807,8 @@ def cmd_hook(a, kit):
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     try:
         import sdlc_hooks
-        raw = sys.stdin.buffer.read(sdlc_hooks.INPUT_CAP + 1).decode("utf-8", "replace")
+        # Read it all: the host puts agent_type after tool_input, so a cut input could hide a reviewing role (review B1).
+        raw = sys.stdin.buffer.read().decode("utf-8", "replace")
         out = sdlc_hooks.run(a.name, raw, os.environ, read_config, safe_path)
     except Exception as e:  # even an import failure must not block the host
         out = json.dumps({"systemMessage": "sdlc: hook %s skipped: %s" % (a.name, type(e).__name__)})

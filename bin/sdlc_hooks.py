@@ -70,13 +70,21 @@ def group_hash(group):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def bash_entry_ok(text, cli):
-    """Whether the bash hook is really in the settings `text` (spec 010): it parses, `disableAllHooks` is not truthy,
+def bash_entry_ok(text, cli, local=None):
+    """Whether the bash hook is really in the settings `text` (spec 010): it parses, `disableAllHooks` is not truthy
+    (there, or in `local`, the text of `.claude/settings.local.json`, which must parse to an object when present),
     exactly one group in the whole file carries the marker `# sdlc-kit:bash`, that group sits under `PreToolUse`, and
     its hash equals the expected group's for kit `cli`. Judged on the text, never on the lock: a skipped, hand-edited
     entry keeps its old lock hash, which still equals the expected one while the kit has not moved."""
     if text is None:
         return False
+    if local is not None:
+        try:
+            local_settings = json.loads(local)
+        except ValueError:
+            return False
+        if not isinstance(local_settings, dict) or local_settings.get("disableAllHooks"):
+            return False
     try:
         settings = load(text)
         check_shape(settings)
@@ -92,12 +100,12 @@ def bash_entry_ok(text, cli):
     return event == "PreToolUse" and group_hash(g) == group_hash(group(cli, "bash"))
 
 
-def bash_hook_ok(config, targets, text, cli):
+def bash_hook_ok(config, targets, text, cli, local=None):
     """Whether a reviewing role may be rendered with `Bash`: hooks are wanted for this install and the bash entry is
     in the settings text the run leaves behind."""
     if config.get("enforce") is not True or "claude" not in targets or "repos" in config:
         return False
-    return bash_entry_ok(text, cli)
+    return bash_entry_ok(text, cli, local)
 
 
 def check_shape(settings):
@@ -477,8 +485,17 @@ def refuse_role(role, why):
 def unreadable(name, raw, text):
     """The answer to input the hook cannot use: a note for the main session, a deny when the raw text names a reviewing
     role as the caller (that role's shell is limited only by this hook, so it fails closed)."""
-    if name == "bash" and ROLE_NAMED.search(raw):
-        return refuse_role(ROLE_NAMED.search(raw).group(0).split('"')[-2], ": the hook's input could not be read")
+    if name == "bash":
+        m = ROLE_NAMED.search(raw)
+        role = m.group(0).split('"')[-2] if m else None
+        if role is None:  # an escaped spelling, such as \u002d: parse it, whatever its size
+            try:
+                data = json.loads(raw)
+                role = check_role(data) if isinstance(data, dict) else None
+            except ValueError:
+                pass
+        if role:
+            return refuse_role(role, ": the hook's input could not be read")
     return note(text)
 
 

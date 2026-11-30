@@ -14,8 +14,8 @@ On top of these it keeps a few hard-won engineering rules (a decision ladder, a 
 
 | | |
 |---|---|
-| Version | **0.6.0** (see `VERSION`); unreleased changes on `main`: licence, router model-invocable, debug usage order, `sdlc verify`, `sdlc gate`; opt-in enforcement hooks (spec 006); CI template workflow (spec 007), `sdlc budget` (spec 008), must-never-happen tests and mutation script (spec 009); reviewer check commands (spec 010) |
-| State | Usable. Last checked 2026-11-30 on `main` at the spec 010 merge: `sdlc lint` is clean and 659 tests pass. Install, check and uninstall are verified on a fresh repo. |
+| Version | **0.6.0** (see `VERSION`); unreleased changes on `main`: licence, router model-invocable, debug usage order, `sdlc verify`, `sdlc gate`; opt-in enforcement hooks (spec 006); CI template workflow (spec 007), `sdlc budget` (spec 008), must-never-happen tests and mutation script (spec 009); reviewer check commands (spec 010), a note when a reviewer uses the implementer's model (spec 011) |
+| State | Usable. Last checked 2026-11-30 on `main` at the spec 011 merge: `sdlc lint` is clean and 668 tests pass. Install, check and uninstall are verified on a fresh repo. |
 | Targets | Claude Code (first-class) and GitHub Copilot (rendered, not evaluated); see [Supported hosts](#supported-hosts) |
 | Requirements | Python 3.9+, stdlib only, no network |
 | Evidence | Behaviour evals in `evals/` (one fresh `claude -p` per prompt via `evals/run.py`). Results are in `evals/results/`: n = 1 per arm, Sonnet 5.5 only. Usage metrics have a live check on real sessions, `evals/results/usage-live-check.md` |
@@ -194,7 +194,7 @@ Start with **`/sdlc <task>`**. It looks at the code, picks a track and opens the
 
 Skills: `sdlc`, `sdlc-setup`, `sdlc-context`, `sdlc-grill`, `sdlc-specify`, `sdlc-clarify`, `sdlc-plan`, `sdlc-tasks`, `sdlc-analyze`, `sdlc-implement`, `sdlc-tdd`, `sdlc-debug`, `sdlc-review`, `sdlc-converge`, `sdlc-ship`, `sdlc-handoff`, `sdlc-retro`, `sdlc-usage`. The QA module adds `sdlc-qa-plan` and `sdlc-qa-automate`. A module may also ship a `rules.md`, rendered into the instructions under "Module rules" (`adapters/RENDERING.md`).
 
-Roles (subagents): `sdlc-explorer`, `sdlc-planner`, `sdlc-implementer`, `sdlc-reviewer`, `sdlc-security-reviewer`. The model for each role is set in `adapters/models.json` and can be overridden per project in `config.json` → `models`.
+Roles (subagents): `sdlc-explorer`, `sdlc-planner`, `sdlc-implementer`, `sdlc-reviewer`, `sdlc-security-reviewer`. The model for each role is set in `adapters/models.json` and can be overridden per project in `config.json` → `models`. A reviewer on another model than the implementer reduces shared blind spots: the two do not miss the same things, and the reviewer does not just accept what it would have written. On Claude Code every model is from the same vendor, so the kit's defaults differ by tier (`sonnet` implements, `opus` reviews); on Copilot a model from another vendor is possible, and the kit sets none by default. A stronger reviewer costs more per review. When a project's settings make `sdlc-reviewer` or `sdlc-security-reviewer` resolve to the implementer's exact model for a target, `install`, `update` and `check` print `NOTE models: <target> <role> uses the implementer's model <model>; ...`; it is a note, never a failure, and two names for one model (an alias and its full id) are not detected.
 
 ## Usage metrics (opt-in)
 

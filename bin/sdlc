@@ -372,6 +372,31 @@ def plan_claude_md(target, old):
 SETTINGS_REL = ".claude/settings.json"
 
 
+REVIEW_ROLES = ("reviewer", "security-reviewer")
+
+
+def model_notes(kit, config, targets):
+    """A NOTE per target and reviewing role whose resolved model is the implementer's (spec 011). Only non-empty
+    strings are compared: an unset model is the host's default, unknown to the kit."""
+    defaults = load_json(os.path.join(kit, "adapters", "models.json"), "models.json")
+    project = config.get("models")
+    out = []
+    for target in sorted(targets):
+        mine = project.get(target) if isinstance(project, dict) else None
+        mine = mine if isinstance(mine, dict) else {}
+        kits = defaults.get(target) if isinstance(defaults.get(target), dict) else {}
+
+        def resolved(role):
+            value = mine.get(role) or kits.get(role)  # an empty value falls back, as render_role does
+            return value if isinstance(value, str) and value.strip() else None
+        implementer = resolved("implementer")
+        for role in REVIEW_ROLES:
+            if implementer is not None and resolved(role) == implementer:
+                out.append("NOTE models: %s %s uses the implementer's model %s; set models.%s.%s in .sdlc/config.json "
+                           "to another model for an independent review" % (target, role, implementer, target, role))
+    return out
+
+
 def hooks_module():
     sys.dont_write_bytecode = True  # the kit folder must stay unwritten
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -589,6 +614,7 @@ def sync(target, kit, targets, modules, force, first):
     if s_lock:
         lock["settings"] = {SETTINGS_REL: s_lock}
     write_file(target, ".sdlc/lock.json", (json.dumps(lock, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+    out.extend(model_notes(kit, config, targets))
     out.append("sdlc: written %d, skipped %d, removed %d" % (written, skipped, removed))
     return (2 if skipped else 0), out
 
@@ -711,6 +737,7 @@ def cmd_check(a, kit):
     for prefix in sorted(groups):
         if len(groups[prefix]) > 1:
             out.append("DUPLICATE-SPEC %s: %s" % (prefix, ", ".join(groups[prefix])))
+    out.extend(model_notes(kit, config, lock["targets"]))
     kv = read_text(os.path.join(kit, "VERSION")).strip()
     lv = str(lock.get("kit_version", "0"))
     if version_tuple(lv) < version_tuple(kv):

@@ -1,6 +1,6 @@
 # Mini-spec: the reviewer's model differs from the implementer's by configuration (E2.2)
 
-Track: T2 · Status: approved · Owner: phong.ngo.vn · Created: 2026-11-30
+Track: T2 · Status: implemented · Owner: phong.ngo.vn · Created: 2026-11-30
 
 <!-- Roadmap story E2.2, wave 2. Roles take their model from `adapters/models.json`, overridable per project in `.sdlc/config.json` → `models.<target>.<role>` (`bin/sdlc` `render_role`). Today the Claude defaults already differ (implementer `sonnet`, reviewer and security reviewer `opus`), Copilot has no defaults, and nothing tells a project that sets the reviewer to the implementer's model that the review has lost its independence. -->
 

@@ -928,6 +928,85 @@ class HookDocs(unittest.TestCase):
         self.assertIn("refused", v2.split("|")[-2])
 
 
+class ModelNotes(Base):
+    """Spec 011: a note when a reviewing role resolves to the implementer's model for a target."""
+
+    def note(self, target, role, model):
+        return ("NOTE models: %s %s uses the implementer's model %s; set models.%s.%s in .sdlc/config.json to another "
+                "model for an independent review" % (target, role, model, target, role))
+
+    def go(self, models, targets="claude,copilot"):
+        self.write(".sdlc/config.json", json.dumps({"models": models}))
+        results = {}
+        results["install"] = run("install", self.d, "--targets", targets, kit=ROOT)
+        results["update"] = run("update", self.d, kit=ROOT)
+        results["check"] = run("check", self.d, kit=ROOT)
+        return results
+
+    def notes(self, out):
+        return [l for l in out.splitlines() if l.startswith("NOTE models:")]
+
+    def test_a_default_install_prints_no_note(self):
+        for name, (code, out, err) in self.go({}).items():
+            with self.subTest(name):
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual(self.notes(out), [], name)
+        self.assertEqual(run("check", self.d, kit=ROOT)[1].strip(), "ok")
+
+    def test_a_reviewer_on_the_implementers_model_is_noted_by_install_update_and_check(self):
+        res = self.go({"claude": {"reviewer": "sonnet"}})
+        for name, (code, out, err) in res.items():
+            with self.subTest(name):
+                self.assertEqual(code, 0, out + err)  # a note never changes the exit code
+                self.assertEqual(self.notes(out), [self.note("claude", "reviewer", "sonnet")], name)
+        self.assertIn("model: sonnet", self.read(".claude/agents/sdlc-reviewer.md"))  # rendered as configured
+
+    def test_an_implementer_override_equal_to_the_reviewers_default_notes_both_reviewers(self):
+        code, out, err = self.go({"claude": {"implementer": "opus"}})["check"]
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.notes(out), [self.note("claude", "reviewer", "opus"),
+                                           self.note("claude", "security-reviewer", "opus")])
+
+    def test_copilot_is_compared_on_its_own(self):
+        code, out, err = self.go({"copilot": {"implementer": "gpt-x", "security-reviewer": "gpt-x",
+                                              "reviewer": "claude-y"}})["check"]
+        self.assertEqual(self.notes(out), [self.note("copilot", "security-reviewer", "gpt-x")])
+
+    def test_no_note_for_different_models_unset_values_or_a_target_not_installed(self):
+        cases = (("different", {"claude": {"implementer": "sonnet", "reviewer": "opus"}}, "claude"),
+                 ("copilot reviewer only", {"copilot": {"reviewer": "gpt-x"}}, "claude,copilot"),
+                 ("copilot implementer only", {"copilot": {"implementer": "gpt-x"}}, "claude,copilot"),
+                 ("empty falls back to the default", {"claude": {"reviewer": "", "implementer": ""}}, "claude"),
+                 ("not a string", {"claude": {"reviewer": 5, "implementer": 5}}, "claude"),
+                 ("target not installed", {"copilot": {"implementer": "gpt-x", "reviewer": "gpt-x"}}, "claude"),
+                 ("other roles", {"claude": {"planner": "sonnet", "explorer": "sonnet"}}, "claude"))
+        for label, models, targets in cases:
+            with self.subTest(label):
+                shutil.rmtree(self.d)
+                os.mkdir(self.d)
+                for name, (code, out, err) in self.go(models, targets).items():
+                    self.assertEqual(self.notes(out), [], (label, name))
+
+    def test_a_models_value_that_is_not_an_object_is_not_compared(self):
+        for models in ([], {"claude": []}, {"claude": "sonnet"}):
+            with self.subTest(models):
+                shutil.rmtree(self.d)
+                os.mkdir(self.d)
+                run("install", self.d, "--targets", "claude,copilot", kit=ROOT)
+                self.write(".sdlc/config.json", json.dumps({"models": models}))
+                code, out, err = run("check", self.d, kit=ROOT)
+                self.assertNotIn("Traceback", err)
+                self.assertEqual(self.notes(out), [], out + err)
+
+    def test_readme_states_the_trade_off_and_names_the_note(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        para = [l for l in readme.split("\n") if l.startswith("Roles (subagents):")]
+        self.assertEqual(len(para), 1)
+        for needle in ("blind spots", "same vendor", "another vendor", "costs more", "NOTE models:"):
+            self.assertIn(needle, para[0], needle)
+
+
 class CheckUpdateTests(Base):
     def setUp(self):
         super().setUp()

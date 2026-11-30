@@ -967,6 +967,23 @@ class ModelNotes(Base):
         self.assertEqual(self.notes(out), [self.note("claude", "reviewer", "opus"),
                                            self.note("claude", "security-reviewer", "opus")])
 
+    def test_an_empty_reviewer_falls_back_to_its_default_and_is_compared(self):
+        code, out, err = self.go({"claude": {"reviewer": "", "security-reviewer": "", "implementer": "opus"}})["check"]
+        self.assertEqual(self.notes(out), [self.note("claude", "reviewer", "opus"),
+                                           self.note("claude", "security-reviewer", "opus")])
+
+    def test_the_note_keeps_the_exit_codes_of_a_skip_and_of_drift(self):
+        self.go({"claude": {"reviewer": "sonnet"}}, "claude")
+        self.write(".claude/agents/sdlc-planner.md", self.read(".claude/agents/sdlc-planner.md") + "local\n")
+        code, out, err = run("update", self.d, kit=ROOT)
+        self.assertEqual(code, 2, out + err)  # the SKIP
+        self.assertEqual(self.notes(out), [self.note("claude", "reviewer", "sonnet")])
+        self.assertTrue(out.strip().splitlines()[-1].startswith("sdlc: written"))
+        code, out, err = run("check", self.d, kit=ROOT)
+        self.assertEqual(code, 1, out + err)  # MODIFIED
+        self.assertIn("MODIFIED .claude/agents/sdlc-planner.md", out)
+        self.assertEqual(self.notes(out), [self.note("claude", "reviewer", "sonnet")])
+
     def test_copilot_is_compared_on_its_own(self):
         code, out, err = self.go({"copilot": {"implementer": "gpt-x", "security-reviewer": "gpt-x",
                                               "reviewer": "claude-y"}})["check"]
@@ -978,6 +995,7 @@ class ModelNotes(Base):
                  ("copilot implementer only", {"copilot": {"implementer": "gpt-x"}}, "claude,copilot"),
                  ("empty falls back to the default", {"claude": {"reviewer": "", "implementer": ""}}, "claude"),
                  ("not a string", {"claude": {"reviewer": 5, "implementer": 5}}, "claude"),
+                 ("whitespace only", {"claude": {"reviewer": "  ", "implementer": "  "}}, "claude"),
                  ("target not installed", {"copilot": {"implementer": "gpt-x", "reviewer": "gpt-x"}}, "claude"),
                  ("other roles", {"claude": {"planner": "sonnet", "explorer": "sonnet"}}, "claude"))
         for label, models, targets in cases:

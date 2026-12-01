@@ -1,6 +1,6 @@
 # Mini-spec: `sdlc gate review` validates a review record (E2.3)
 
-Track: T2 · Status: draft · Owner: phong.ngo.vn · Created: 2026-12-01
+Track: T2 · Status: approved · Owner: phong.ngo.vn · Created: 2026-12-01
 
 <!-- Roadmap story E2.3, wave 2; depends on E1.3 (`sdlc gate`, spec 005). The review report shape is `core/templates/review-report.md` (rendered to `.sdlc/templates/review-report.md`): the first line is exactly the verdict, a Scope list with a `Revision:` line, and a Findings table whose rows need Correction, Reason and Verify. The `sdlc-review` skill and both reviewer roles ask for that shape; nothing checks it, so a report that says "LGTM", names no revision or rejects without a correction passes as a review. -->
 
@@ -19,7 +19,7 @@ A review is evidence only when it says what it decided, about which revision, an
 
 Verify: `python3 -B -m unittest tests.test_gate -v`, the full suite, and `python3 bin/sdlc lint`
 
-## Decisions (to settle with phong.ngo.vn)
+## Decisions (2026-12-01, phong.ngo.vn accepted all four recommendations in chat; the track stays T2)
 
 1. **How the gate finds the report.** Recommended: an explicit `--file <path>`. Reports live in a spec folder (`review.md`), next to a fix, or only in a PR; guessing the place would pass when no report is there. `review` takes no `--spec`.
 2. **Which revision counts.** Recommended: a hash in the `Revision:` line that is a commit in this repository, not necessarily `HEAD`: a review is made before its fixes are committed, so requiring `HEAD` would fail every honest report. The gate does not check that the reviewed head is an ancestor of `HEAD`; stated as a limit.

@@ -1,4 +1,4 @@
-"""sdlc gate: mechanical readiness checks (approved, approve, green-at-head, evidence-for-ticks).
+"""sdlc gate: mechanical readiness checks (approved, approve, green-at-head, evidence-for-ticks, review).
 
 Imported by `bin/sdlc` inside `cmd_gate` only. Contract: specs/005-gate-command/contracts/gate.md.
 """
@@ -13,7 +13,7 @@ import unicodedata
 
 import sdlc_verify
 
-GATES = ("approved", "approve", "green-at-head", "evidence-for-ticks")
+GATES = ("approved", "approve", "green-at-head", "evidence-for-ticks", "review")
 DOC_MAX = 2 * 1024 * 1024
 APPROVED_RE = re.compile(
     r"^Approved: (?P<by>[^,\n]+), (?P<date>\d{4}-\d{2}-\d{2}), digest sha256:(?P<hex>[0-9a-f]{64}) "
@@ -353,6 +353,106 @@ def check_ticks(folder, base):
     return [text for _, text in sorted(problems)]
 
 
+VERDICTS = ("VERDICT: APPROVED", "VERDICT: REJECTED")
+REV_HASH = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+NEEDED = ("Correction", "Reason", "Verify")
+
+
+def sections(lines):
+    """{title: [lines]} for each `## ` heading; the text before the first heading is under ""."""
+    out, title = {"": []}, ""
+    for l in lines:
+        if l.startswith("## "):
+            title = l[3:].strip()
+            out.setdefault(title, [])
+        else:
+            out[title].append(l)
+    return out
+
+
+def cells(row):
+    """The cells of a Markdown table row; a `|` inside backticks does not split."""
+    body = row.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|"):
+        body = body[:-1]
+    out, cur, code = [], "", False
+    for ch in body:
+        if ch == "`":
+            code = not code
+        if ch == "|" and not code:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur.strip())
+    return out
+
+
+def first_table(lines):
+    """(header cells, data rows as cell lists) of the first table in `lines`, or (None, [])."""
+    rows, started = [], False
+    for l in lines:
+        if l.lstrip().startswith("|"):
+            rows.append(cells(l))
+            started = True
+        elif started:
+            break
+    if not rows:
+        return None, []
+    data = rows[1:]
+    if data and all(re.fullmatch(r":?-+:?", c) for c in data[0] if c):
+        data = data[1:]
+    return rows[0], [r for r in data if any(c for c in r)]
+
+
+def check_review(text, base):
+    """List of problems (empty = pass) for a review report in the shape of core/templates/review-report.md."""
+    lines = unify(text).split("\n")
+    problems = []
+    if lines[0] not in VERDICTS:
+        problems.append("the first line is not exactly VERDICT: APPROVED or VERDICT: REJECTED")
+    if any(l.startswith("VERDICT:") for l in lines[1:]):
+        problems.append("more than one VERDICT: line")
+    parts = sections(lines)
+    revision = [re.match(r"^\s*[-*]?\s*Revision:(.*)$", l) for l in parts.get("Scope", [])]
+    hashes = REV_HASH.findall(" ".join(m.group(1) for m in revision if m))
+    if not hashes:
+        problems.append("the Scope names no revision")
+    for h in hashes:
+        status, _ = sdlc_verify.git_run(base, "cat-file", "-e", h + "^{commit}")
+        if status in GIT_REASONS:
+            problems.append(GIT_REASONS[status])
+        elif status != "ok":
+            problems.append("revision %s is not a commit in this repository" % h)
+    header, rows = first_table(parts.get("Findings", []))
+    if header is not None:
+        names = [c.lower() for c in header]
+        for col in NEEDED:
+            if col.lower() not in names:
+                problems.append("the Findings table has no %s column" % col)
+            else:
+                i = names.index(col.lower())
+                for r in rows:
+                    if i >= len(r) or not r[i]:
+                        problems.append("finding %s has no %s" % (r[0] or "(no id)", col))
+    if lines[0] == VERDICTS[1] and not rows:
+        problems.append("REJECTED with no finding row")
+    if lines[0] == VERDICTS[0] and rows:
+        problems.append("APPROVED with a blocking finding row (%s)" % ", ".join(r[0] or "(no id)" for r in rows))
+    return problems
+
+
+def resolve_file(base, rel, safe_path):
+    if not rel:
+        raise GateError("review needs --file <path to the review report>")
+    try:
+        return safe_path(base, rel)  # refuses `..`, an absolute path and a symlink out of the project
+    except Exception as e:
+        raise GateError(str(e))
+
+
 def verdict(name, problems):
     lines = list(problems)
     lines.append("gate %s: %s" % (name, "PASS" if not problems else "FAIL (%d problems)" % len(problems)))
@@ -368,6 +468,17 @@ def run(target, cfg, args, safe_path):
         raise GateError("--by is only for approve")
     if name == "approve" and args.by is None:
         raise GateError("approve needs --by <name>")
+    report = getattr(args, "file", None)
+    if report is not None and name != "review":
+        raise GateError("--file is only for review")
+    if name == "review":
+        if not report:
+            raise GateError("review needs --file <path to the review report>")
+        if args.spec is not None:
+            raise GateError("review takes no --spec")
+        base, _ = resolve_base(target, cfg, args.repo, safe_path)
+        path = resolve_file(base, report, safe_path)
+        return verdict(name, check_review(read_doc(path, report or "the review report"), base))
     if name == "green-at-head" and args.spec is not None:
         raise GateError("green-at-head takes no --spec")
     if name != "green-at-head" and args.spec is None:

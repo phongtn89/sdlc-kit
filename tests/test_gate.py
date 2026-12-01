@@ -833,5 +833,165 @@ class Cli(GreenProj):
         self.assertEqual(self.gate("approved", "--spec", "005", "--bogus")[0], 2)
 
 
+REPORT = """VERDICT: REJECTED
+
+# Review: demo
+
+## Scope
+
+- Repository: demo
+- Revision: `{base}..{head}`
+- Role: correctness
+
+## Summary
+
+One defect.
+
+## Findings
+
+| ID | Severity | Location | What fails & when | Correction | Reason | Verify |
+|---|---|---|---|---|---|---|
+| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | the spec says or | `python3 -m unittest` |
+
+## Advisory
+
+- a nit
+"""
+
+
+class ReviewGate(unittest.TestCase):
+    """Spec 012: `sdlc gate review` reads one review report."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.d = os.path.join(self._tmp.name, "proj")
+        os.mkdir(self.d)
+        git(self.d, "init", "-q")
+        with open(os.path.join(self.d, "a.py"), "w") as f:
+            f.write("a = 1\n")
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-q", "-m", "one")
+        self.base = self.rev()
+        with open(os.path.join(self.d, "a.py"), "w") as f:
+            f.write("a = 2\n")
+        git(self.d, "commit", "-q", "-am", "two")
+        self.head = self.rev()
+
+    def rev(self):
+        return subprocess.run(["git", "-C", self.d, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+    def report(self, text):
+        with open(os.path.join(self.d, "review.md"), "w", newline="") as f:
+            f.write(text)
+
+    def check(self, text=None):
+        self.report(text)
+        code, out, err = run("gate", "review", self.d, "--file", "review.md")
+        return code, out.strip().splitlines(), err
+
+    def good(self):
+        return REPORT.format(base=self.base[:7], head=self.head[:12])
+
+    def problems(self, text):
+        code, lines, err = self.check(text)
+        self.assertEqual(code, 1, lines + [err])
+        self.assertTrue(lines[-1].startswith("gate review: FAIL ("), lines)
+        return lines[:-1]
+
+    def test_a_well_formed_rejection_passes(self):
+        code, lines, err = self.check(self.good())
+        self.assertEqual((code, lines), (0, ["gate review: PASS"]), err)
+
+    def test_an_approval_with_an_empty_findings_table_and_advisory_text_passes(self):
+        text = self.good().replace("VERDICT: REJECTED", "VERDICT: APPROVED")
+        text = re.sub(r"\| F1 .*\n", "| | | | | | | |\n", text)
+        code, lines, err = self.check(text)
+        self.assertEqual((code, lines), (0, ["gate review: PASS"]), err)
+        no_table = text.split("## Findings")[0] + "## Findings\n\nNone.\n\n## Advisory\n\n- a nit\n"
+        self.assertEqual(self.check(no_table)[:2], (0, ["gate review: PASS"]))
+
+    def test_the_first_line_must_be_exactly_one_verdict(self):
+        for first in ("VERDICT: APPROVED | REJECTED", " VERDICT: REJECTED", "VERDICT: REJECTED.", "verdict: rejected",
+                      "VERDICT:REJECTED", "VERDICT: REJECTED (two findings)", "# Review", ""):
+            with self.subTest(first):
+                text = first + self.good()[len("VERDICT: REJECTED"):]
+                self.assertEqual(self.problems(text), ["the first line is not exactly VERDICT: APPROVED or VERDICT: REJECTED"])
+
+    def test_a_second_verdict_line_is_a_problem(self):
+        text = self.good().replace("## Summary", "VERDICT: APPROVED\n\n## Summary")
+        self.assertEqual(self.problems(text), ["more than one VERDICT: line"])
+
+    def test_the_scope_must_name_a_revision(self):
+        cases = (("no revision line", "- Revision: `%s..%s`\n" % (self.base[:7], self.head[:12]), ""),
+                 ("the template placeholder", "`%s..%s`" % (self.base[:7], self.head[:12]), "`[base]..[head]`"),
+                 ("no hash", "`%s..%s`" % (self.base[:7], self.head[:12]), "the latest"))
+        for label, old, new in cases:
+            with self.subTest(label):
+                self.assertEqual(self.problems(self.good().replace(old, new)), ["the Scope names no revision"])
+        moved = self.good().replace("- Revision: `%s..%s`\n" % (self.base[:7], self.head[:12]), "").replace(
+            "One defect.", "- Revision: `%s`" % self.head)
+        self.assertEqual(self.problems(moved), ["the Scope names no revision"])  # only the Scope counts
+
+    def test_each_named_revision_must_be_a_commit_here(self):
+        missing = "deadbee"
+        self.assertEqual(self.problems(self.good().replace(self.base[:7], missing)),
+                         ["revision %s is not a commit in this repository" % missing])
+        tree = subprocess.run(["git", "-C", self.d, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(self.problems(self.good().replace(self.head[:12], tree)),
+                         ["revision %s is not a commit in this repository" % tree])
+
+    def test_a_single_revision_with_or_without_backticks_passes(self):
+        for value in (self.head, "`%s`" % self.head[:7], "%s..%s" % (self.base, self.head)):
+            with self.subTest(value):
+                text = self.good().replace("`%s..%s`" % (self.base[:7], self.head[:12]), value)
+                self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+
+    def test_every_finding_row_needs_correction_reason_and_verify(self):
+        row = "| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | the spec says or | `python3 -m unittest` |"
+        for col, blank in (("Correction", "| F1 | P1 | `a.py:1` | `x | y` is wrong |  | the spec says or | `python3 -m unittest` |"),
+                           ("Reason", "| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | | `python3 -m unittest` |"),
+                           ("Verify", "| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | the spec says or |   |"),
+                           ("Verify", "| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | the spec says or |")):
+            with self.subTest(col):
+                self.assertEqual(self.problems(self.good().replace(row, blank)), ["finding F1 has no %s" % col])
+
+    def test_columns_are_found_by_name(self):
+        text = self.good().replace("| ID | Severity | Location | What fails & when | Correction | Reason | Verify |",
+                                   "| ID | Verify | Reason | Correction | Severity | Location | What fails & when |").replace(
+            "| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | the spec says or | `python3 -m unittest` |",
+            "| F1 | `python3 -m unittest` | the spec says or | use `x or y` |  | `a.py:1` | wrong |")  # by position, Correction would be the empty Severity
+        self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+        no_col = self.good().replace("| Reason | Verify |", "| Why | Verify |")
+        self.assertEqual(self.problems(no_col), ["the Findings table has no Reason column"])
+
+    def test_a_rejection_needs_a_finding_and_an_approval_has_none(self):
+        empty = re.sub(r"\| F1 .*\n", "", self.good())
+        self.assertEqual(self.problems(empty), ["REJECTED with no finding row"])
+        approved = self.good().replace("VERDICT: REJECTED", "VERDICT: APPROVED")
+        self.assertEqual(self.problems(approved), ["APPROVED with a blocking finding row (F1)"])
+
+    def test_windows_line_endings(self):
+        self.assertEqual(self.check(self.good().replace("\n", "\r\n"))[:2], (0, ["gate review: PASS"]))
+
+    def test_usage_errors(self):
+        self.report(self.good())
+        for args, needle in ((["--spec", "005"], "--file"), (["--file", "review.md", "--spec", "005"], "takes no --spec"),
+                             (["--file", "nope.md"], "missing"), (["--file", "../outside.md"], "")):
+            with self.subTest(args):
+                code, out, err = run("gate", "review", self.d, *args)
+                self.assertEqual(code, 2, out + err)
+                self.assertIn(needle, out + err)
+        outside = os.path.join(self._tmp.name, "outside.md")
+        with open(outside, "w") as f:
+            f.write(self.good())
+        os.symlink(outside, os.path.join(self.d, "link.md"))
+        code, out, err = run("gate", "review", self.d, "--file", "link.md")
+        self.assertEqual(code, 2, out + err)  # a symlink out of the project
+        code, out, err = run("gate", "green-at-head", self.d, "--file", "review.md")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("--file is only for review", out + err)
+
+
 if __name__ == "__main__":
     unittest.main()

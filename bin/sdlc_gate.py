@@ -354,88 +354,132 @@ def check_ticks(folder, base):
 
 
 VERDICTS = ("VERDICT: APPROVED", "VERDICT: REJECTED")
-REV_HASH = re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])")
+REV_HASH = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
+REV_LINE = re.compile(r"^\s*[-*]?\s*(?:\*\*|__)?Revision:(?:\*\*|__)?(.*)$")
+REV_CAP = 4
 NEEDED = ("Correction", "Reason", "Verify")
+EXAMPLE = "smallest change that fixes it"  # the template's own example row
 
 
 def sections(lines):
-    """{title: [lines]} for each `## ` heading; the text before the first heading is under ""."""
+    """{lower-case title: [lines]} for each `## ` heading; the text before the first heading is under ""."""
     out, title = {"": []}, ""
     for l in lines:
         if l.startswith("## "):
-            title = l[3:].strip()
+            title = l[3:].strip().lower()
             out.setdefault(title, [])
         else:
             out[title].append(l)
     return out
 
 
-def cells(row):
-    """The cells of a Markdown table row; a `|` inside backticks does not split."""
-    body = row.strip()
-    if body.startswith("|"):
-        body = body[1:]
-    if body.endswith("|"):
-        body = body[:-1]
-    out, cur, code = [], "", False
-    for ch in body:
-        if ch == "`":
+def split_row(body, code_spans):
+    out, cur, code, i = [], "", False, 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and body[i + 1:i + 2] == "|":  # GFM: an escaped pipe is a literal pipe, never a split
+            cur += "|"
+            i += 2
+            continue
+        if ch == "`" and code_spans:
             code = not code
         if ch == "|" and not code:
             out.append(cur.strip())
             cur = ""
         else:
             cur += ch
+        i += 1
     out.append(cur.strip())
-    return out
+    return out, code
 
 
-def first_table(lines):
-    """(header cells, data rows as cell lists) of the first table in `lines`, or (None, [])."""
-    rows, started = [], False
-    for l in lines:
+def cells(row):
+    """The cells of a Markdown table row: `\\|` and a `|` inside backticks do not split; with an unbalanced backtick
+    the row is split as if it had none."""
+    body = row.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    out, open_span = split_row(body, True)
+    return split_row(body, False)[0] if open_span else out
+
+
+def tables(lines):
+    """Each table in `lines` as (header cells, data rows); a line that is not a row ends a table."""
+    found, rows = [], []
+    for l in lines + [""]:
         if l.lstrip().startswith("|"):
             rows.append(cells(l))
-            started = True
-        elif started:
-            break
-    if not rows:
-        return None, []
-    data = rows[1:]
-    if data and all(re.fullmatch(r":?-+:?", c) for c in data[0] if c):
-        data = data[1:]
-    return rows[0], [r for r in data if any(c for c in r)]
+        elif rows:
+            data = rows[1:]
+            if data and all(re.fullmatch(r":?-+:?", c) for c in data[0] if c):
+                data = data[1:]
+            found.append((rows[0], [r for r in data if any(c for c in r)]))
+            rows = []
+    return found
+
+
+def filled(cell):
+    return bool(cell) and not re.fullmatch(r"[\s:\-\u2013\u2014]*", cell)
+
+
+def check_revisions(hashes, base):
+    """Problems for the named revisions, checked by one git process (as check_ticks does)."""
+    status, _ = sdlc_verify.git_run(base, "rev-parse", "--verify", "-q", "HEAD")
+    if status in GIT_REASONS:
+        return [GIT_REASONS[status]]
+    if status != "ok":
+        return ["no git repository with a commit here, so revision %s cannot be checked" % ", ".join(hashes)]
+    status, out = sdlc_verify.git_run(base, "cat-file", "--batch-check", input="".join(h + "^{commit}\n" for h in hashes))
+    if status != "ok":
+        return [GIT_REASONS.get(status, "git cat-file failed")]
+    answers = out.split("\n")
+    return ["revision %s is not a commit in this repository" % h for h, a in zip(hashes, answers)
+            if not re.match(r"^[0-9a-f]{40,64} commit \d+$", a)]
 
 
 def check_review(text, base):
     """List of problems (empty = pass) for a review report in the shape of core/templates/review-report.md."""
-    lines = unify(text).split("\n")
+    lines = unify(text.lstrip("\ufeff")).split("\n")
     problems = []
     if lines[0] not in VERDICTS:
         problems.append("the first line is not exactly VERDICT: APPROVED or VERDICT: REJECTED")
     if any(l.startswith("VERDICT:") for l in lines[1:]):
         problems.append("more than one VERDICT: line")
     parts = sections(lines)
-    revision = [re.match(r"^\s*[-*]?\s*Revision:(.*)$", l) for l in parts.get("Scope", [])]
-    hashes = REV_HASH.findall(" ".join(m.group(1) for m in revision if m))
+    named = [m.group(1) for m in (REV_LINE.match(l) for l in parts.get("scope", [])) if m]
+    hashes = []
+    for h in REV_HASH.findall(" ".join(named)):
+        if h.lower() not in hashes:
+            hashes.append(h.lower())
     if not hashes:
         problems.append("the Scope names no revision")
-    for h in hashes:
-        status, _ = sdlc_verify.git_run(base, "cat-file", "-e", h + "^{commit}")
-        if status in GIT_REASONS:
-            problems.append(GIT_REASONS[status])
-        elif status != "ok":
-            problems.append("revision %s is not a commit in this repository" % h)
-    header, rows = first_table(parts.get("Findings", []))
-    if header is not None:
-        names = [c.lower() for c in header]
-        for col in NEEDED:
-            if col.lower() not in names:
-                problems.append("the Findings table has no %s column" % col)
-            else:
+    elif len(hashes) > REV_CAP:
+        problems.append("the Scope's Revision line names more than %d revisions" % REV_CAP)
+    else:
+        problems.extend(check_revisions(hashes, base))
+    findings = [t for t in parts if t.startswith("findings")]
+    rows = []
+    if not findings:
+        problems.append("no ## Findings section")
+    else:
+        found = tables(parts[findings[0]])
+        if len(found) > 1:
+            problems.append("more than one table under ## Findings")
+        if found:
+            header, rows = found[0]
+            names = [c.strip("*_ ").lower() for c in header]
+            for r in rows:
+                if any(EXAMPLE in c for c in r):
+                    problems.append("finding %s is the template's example row" % (r[0] or "(no id)"))
+            for col in NEEDED:
+                if col.lower() not in names:
+                    problems.append("the Findings table has no %s column" % col)
+                    continue
                 i = names.index(col.lower())
                 for r in rows:
-                    if i >= len(r) or not r[i]:
+                    if not any(EXAMPLE in c for c in r) and (i >= len(r) or not filled(r[i])):
                         problems.append("finding %s has no %s" % (r[0] or "(no id)", col))
     if lines[0] == VERDICTS[1] and not rows:
         problems.append("REJECTED with no finding row")

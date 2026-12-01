@@ -971,6 +971,78 @@ class ReviewGate(unittest.TestCase):
         approved = self.good().replace("VERDICT: REJECTED", "VERDICT: APPROVED")
         self.assertEqual(self.problems(approved), ["APPROVED with a blocking finding row (F1)"])
 
+    # Review pass 1 of spec 012.
+    ROW = "| F1 | P1 | `a.py:1` | `x | y` is wrong | use `x or y` | the spec says or | `python3 -m unittest` |"
+
+    def test_an_escaped_pipe_does_not_split_a_cell(self):
+        shifted = "| F1 | P1 | a \\| b | wrong | use or | the spec says or | |"
+        self.assertEqual(self.problems(self.good().replace(self.ROW, shifted)), ["finding F1 has no Verify"])
+        full = "| F1 | P1 | a \\| b | wrong | use or | the spec says or | run it |"
+        self.assertEqual(self.check(self.good().replace(self.ROW, full))[:2], (0, ["gate review: PASS"]))
+
+    def test_the_findings_heading_is_found_and_required(self):
+        for heading in ("## findings", "## Findings (blocking)"):
+            with self.subTest(heading):
+                text = self.good().replace("## Findings", heading).replace(self.ROW, self.ROW.replace("`python3 -m unittest`", ""))
+                self.assertEqual(self.problems(text), ["finding F1 has no Verify"])
+        for label, text in (("level 3", self.good().replace("## Findings", "### Findings")),
+                            ("none", re.sub(r"## Findings\n.*?(?=## Advisory)", "", self.good(), flags=re.S))):
+            with self.subTest(label):
+                self.assertIn("no ## Findings section", self.problems(text))
+
+    def test_rows_after_a_blank_line_or_a_second_table_are_a_problem(self):
+        for between in ("\n\n", "\nsome text\n"):
+            with self.subTest(between):
+                text = self.good().replace(self.ROW, self.ROW + between + "| F2 | P2 | b | c | | | |")
+                self.assertEqual(self.problems(text), ["more than one table under ## Findings"])
+
+    def test_dash_only_cells_and_the_template_example_row_are_not_findings(self):
+        dashes = "| F1 | P1 | a | b | --- | -- | - |"
+        self.assertEqual(self.problems(self.good().replace(self.ROW, dashes)),
+                         ["finding F1 has no Correction", "finding F1 has no Reason", "finding F1 has no Verify"])
+        example = ("| F1 | P1 | `path:line` | | smallest change that fixes it | why the correction fixes the cause "
+                   "(cite the violated requirement) | command or observation that proves it fixed |")
+        self.assertEqual(self.problems(self.good().replace(self.ROW, example)), ["finding F1 is the template's example row"])
+
+    def test_forms_the_template_allows_pass(self):
+        rev = "`%s..%s`" % (self.base[:7], self.head[:12])
+        cases = (("a BOM", "\ufeff" + self.good()),
+                 ("an uppercase hash", self.good().replace(rev, "`%s`" % self.head.upper())),
+                 ("a bold label", self.good().replace("- Revision:", "- **Revision:**")),
+                 ("a bold header", self.good().replace("| Correction | Reason | Verify |", "| **Correction** | **Reason** | **Verify** |")),
+                 ("an unbalanced backtick", self.good().replace(self.ROW, "| F1 | P1 | `a.py | wrong | use or | the spec | run it |")))
+        for label, text in cases:
+            with self.subTest(label):
+                with open(os.path.join(self.d, "review.md"), "w", encoding="utf-8", newline="") as f:
+                    f.write(text)
+                code, out, err = run("gate", "review", self.d, "--file", "review.md")
+                self.assertEqual((code, out.strip()), (0, "gate review: PASS"), out + err)
+
+    def test_revisions_are_capped_and_checked_at_once(self):
+        many = " ".join([self.head[:12]] * 3 + ["%07x" % i for i in range(1, 30)])
+        problems = self.problems(self.good().replace("`%s..%s`" % (self.base[:7], self.head[:12]), many))
+        self.assertEqual(problems, ["the Scope's Revision line names more than 4 revisions"])
+        a_word = self.good().replace("..%s`" % self.head[:12], "..%s` (word abc1234x, not a hash)" % self.head[:12])
+        self.assertEqual(self.check(a_word)[:2], (0, ["gate review: PASS"]))
+
+    def test_no_repository_or_no_commit_names_the_cause(self):
+        bare = os.path.join(self._tmp.name, "bare")
+        os.mkdir(bare)
+        with open(os.path.join(bare, "review.md"), "w") as f:
+            f.write(self.good())
+        code, out, err = run("gate", "review", bare, "--file", "review.md")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("no git repository with a commit here", out)
+
+    def test_a_workspace_repo_resolves_the_file_and_the_revisions_there(self):
+        ws = self._tmp.name  # the workspace holds the repo folder proj/
+        os.makedirs(os.path.join(ws, ".sdlc"))
+        with open(os.path.join(ws, ".sdlc", "config.json"), "w") as f:
+            json.dump({"repos": {"app": {"path": "proj"}}}, f)
+        self.report(self.good())
+        code, out, err = run("gate", "review", ws, "--repo", "app", "--file", "review.md")
+        self.assertEqual((code, out.strip()), (0, "gate review: PASS"), out + err)
+
     def test_windows_line_endings(self):
         self.assertEqual(self.check(self.good().replace("\n", "\r\n"))[:2], (0, ["gate review: PASS"]))
 

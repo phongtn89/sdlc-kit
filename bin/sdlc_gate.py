@@ -355,7 +355,7 @@ def check_ticks(folder, base):
 
 VERDICTS = ("VERDICT: APPROVED", "VERDICT: REJECTED")
 REV_HASH = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
-REV_LINE = re.compile(r"^\s*[-*]?\s*(?:\*\*|__)?Revision:(?:\*\*|__)?(.*)$")
+REV_LINE = re.compile(r"^\s*[-*]?\s*(?:\*\*|__)?Revision(?:\*\*|__)?:(?:\*\*|__)?(.*)$")
 REV_CAP = 4
 NEEDED = ("Correction", "Reason", "Verify")
 EXAMPLE = "smallest change that fixes it"  # the template's own example row
@@ -377,8 +377,8 @@ def split_row(body, code_spans):
     out, cur, code, i = [], "", False, 0
     while i < len(body):
         ch = body[i]
-        if ch == "\\" and body[i + 1:i + 2] == "|":  # GFM: an escaped pipe is a literal pipe, never a split
-            cur += "|"
+        if ch == "\\" and body[i + 1:i + 2] in ("|", "`"):  # GFM: an escaped pipe or backtick is a literal
+            cur += body[i + 1]
             i += 2
             continue
         if ch == "`" and code_spans:
@@ -415,7 +415,7 @@ def tables(lines):
             data = rows[1:]
             if data and all(re.fullmatch(r":?-+:?", c) for c in data[0] if c):
                 data = data[1:]
-            found.append((rows[0], [r for r in data if any(c for c in r)]))
+            found.append((rows[0], [r for r in data if any(filled(c) for c in r)]))
             rows = []
     return found
 
@@ -445,7 +445,13 @@ def check_review(text, base):
     problems = []
     if lines[0] not in VERDICTS:
         problems.append("the first line is not exactly VERDICT: APPROVED or VERDICT: REJECTED")
-    if any(l.startswith("VERDICT:") for l in lines[1:]):
+    fenced, body = False, []
+    for l in lines[1:]:
+        if l.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced:
+            body.append(l)
+    if any(l.startswith("VERDICT:") for l in body):
         problems.append("more than one VERDICT: line")
     parts = sections(lines)
     named = [m.group(1) for m in (REV_LINE.match(l) for l in parts.get("scope", [])) if m]
@@ -470,16 +476,21 @@ def check_review(text, base):
         if found:
             header, rows = found[0]
             names = [c.strip("*_ ").lower() for c in header]
-            for r in rows:
-                if any(EXAMPLE in c for c in r):
+            odd = set()
+            for n, r in enumerate(rows):
+                if len(r) > len(header):  # GFM never makes a row longer than its header: the split went wrong
+                    problems.append("finding %s has more cells than the header" % (r[0] or "(no id)"))
+                    odd.add(n)
+                elif any(EXAMPLE in c for c in r):
                     problems.append("finding %s is the template's example row" % (r[0] or "(no id)"))
+                    odd.add(n)
             for col in NEEDED:
                 if col.lower() not in names:
                     problems.append("the Findings table has no %s column" % col)
                     continue
                 i = names.index(col.lower())
-                for r in rows:
-                    if not any(EXAMPLE in c for c in r) and (i >= len(r) or not filled(r[i])):
+                for n, r in enumerate(rows):
+                    if n not in odd and (i >= len(r) or not filled(r[i])):
                         problems.append("finding %s has no %s" % (r[0] or "(no id)", col))
     if lines[0] == VERDICTS[1] and not rows:
         problems.append("REJECTED with no finding row")

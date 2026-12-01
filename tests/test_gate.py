@@ -1043,6 +1043,37 @@ class ReviewGate(unittest.TestCase):
         code, out, err = run("gate", "review", ws, "--repo", "app", "--file", "review.md")
         self.assertEqual((code, out.strip()), (0, "gate review: PASS"), out + err)
 
+    # Review pass 2 of spec 012.
+    def test_an_escaped_or_lone_backtick_cannot_shift_the_columns(self):
+        for label, row in (("escaped", "| F1 | P2 | `a:1` | 5\\` long | use `a|b` | because | |"),
+                           ("lone", "| F1 | P2 | `a:1` | the ` key | use `a|b` | because | |")):
+            with self.subTest(label):
+                problems = self.problems(self.good().replace(self.ROW, row))
+                self.assertTrue(problems, problems)
+                self.assertTrue(any("F1" in p for p in problems), problems)
+        ok = "| F1 | P2 | `a:1` | 5\\` long | use `a|b` | because | run it |"
+        self.assertEqual(self.check(self.good().replace(self.ROW, ok))[:2], (0, ["gate review: PASS"]))
+
+    def test_a_row_longer_than_the_header_is_a_problem(self):
+        long_row = self.ROW + " extra |"
+        self.assertEqual(self.problems(self.good().replace(self.ROW, long_row)), ["finding F1 has more cells than the header"])
+
+    def test_a_table_without_a_separator_keeps_its_first_row(self):
+        text = self.good().replace("|---|---|---|---|---|---|---|\n", "").replace(self.ROW, self.ROW.replace("`python3 -m unittest`", ""))
+        self.assertEqual(self.problems(text), ["finding F1 has no Verify"])
+
+    def test_a_dash_only_placeholder_row_is_not_a_finding(self):
+        text = self.good().replace("VERDICT: REJECTED", "VERDICT: APPROVED").replace(self.ROW, "| - | - | \u2014 | - | - | - | - |")
+        self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+
+    def test_the_bold_revision_label_with_the_colon_outside(self):
+        text = self.good().replace("- Revision:", "- **Revision**:")
+        self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+
+    def test_a_verdict_line_inside_a_code_fence_is_not_a_second_verdict(self):
+        text = self.good().replace("One defect.", "One defect.\n\n```\nVERDICT: APPROVED\n```")
+        self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+
     def test_windows_line_endings(self):
         self.assertEqual(self.check(self.good().replace("\n", "\r\n"))[:2], (0, ["gate review: PASS"]))
 

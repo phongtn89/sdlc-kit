@@ -33,3 +33,18 @@ A second fresh read-only agent (2026-12-01) reproduced every pass-1 item as clos
 | survivors | A table without a separator row would drop its first row; any answer containing "missing" would be accepted. | The first is pinned by `test_a_table_without_a_separator_keeps_its_first_row`. The second stays a gap: there is no test for an ambiguous answer. |
 
 At `588e164`, 27 hand mutations of the parser: 26 caught. The survivor, any object type accepted, is equivalent. Full suite and lint pass.
+
+## Pass 3 on `df822b4`: VERDICT: REJECTED
+
+A third fresh read-only agent (2026-12-01) confirmed the pass-2 F1 closed and found no normal template report that exits 1. It ran 14 mutations of its own: 7 caught, 3 equivalent, 4 real gaps.
+
+| Id | Finding | Outcome |
+|---|---|---|
+| F1 (P2) | Headings and tables inside a code fence or an HTML comment were read. A fenced `## Advisory` under Findings moved the real table out, and a fenced `## Findings (example)` hid the real section; both exited 0. | Fixed test-first: `visible()` blanks fenced blocks and comments line for line before sections, tables and the second-verdict check read the report. A fence closes on its own character, at least as long. |
+| F2 (P2) | A data row without a leading pipe ended the table for the gate, but GFM keeps it as a row. | Fixed test-first: once a table has its header and separator, any non-blank line holding a pipe is a row. |
+| advisory | GFM splits a pipe inside backticks; the gate, by the spec's rule, does not. | Left: the spec's rule. The longer-row check still refuses a row that would shift. |
+| advisory | The code comment said GFM never makes a row longer than its header. | Fixed: GFM drops the extra cells, and the gate refuses the row. |
+| advisory | With two columns of one name, only the first is checked. | Left: not the template's shape. |
+| gaps | No tests for `~~~` or indented fences, a fence that closes, a row ending in `\|`, or content after a closed comment. | Tests added, including the template's comment before the table. |
+
+At `63f3a5a`, 10 hand mutations of the new code: 9 caught. The survivor, stripping a trailing escaped pipe, is equivalent: only the cell text changes. A report made from the real template behaves as intended: a filled rejection passes, an approval that keeps a finding fails, and the bare template fails three ways. Full suite and lint pass.

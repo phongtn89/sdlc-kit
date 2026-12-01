@@ -15,3 +15,21 @@ A fresh read-only agent (2026-12-01) reviewed `main..edb4c95` in a scratch copy:
 | A6 | No tests for `--repo`, no repository, the end of a table, or hash boundaries. | Fixed with the tests above. |
 
 At `09b65b0`, I ran 19 hand mutations of the rewritten parser: 18 were caught. The one survivor, any object type accepted in the batch answer, is equivalent: `^{commit}` makes git report anything that is not a commit as missing. The full suite and lint pass.
+
+## Pass 2 on `09b65b0`: VERDICT: REJECTED
+
+A second fresh read-only agent (2026-12-01) reproduced every pass-1 item as closed: `tests.test_gate` 80 OK, full suite 690 OK, lint ok. It ran 14 mutations of its own: 10 caught, 4 survived (2 equivalent).
+
+| Id | Finding | Outcome |
+|---|---|---|
+| F1 (P2) | An escaped backtick, or a lone one, together with a pipe inside a code span gave a row more cells than the header. The real empty Verify fell past the last column, so the report passed (exit 0). | Fixed test-first: `\`` is a literal backtick, and a row with more cells than its header is a problem (`finding F1 has more cells than the header`), the net for any wrong split. Tests: `test_an_escaped_or_lone_backtick_cannot_shift_the_columns`, `test_a_row_longer_than_the_header_is_a_problem`. |
+| 1 | A placeholder row of only dashes under APPROVED failed. | Fixed test-first: a row whose cells are all empty or dashes is not data. |
+| 2 | `**Revision**:` (colon outside the bold) was not read. | Fixed test-first. |
+| 3 | A table without leading pipes is not read. | Left: not the template's shape. |
+| 4 | A full 64-hex hash is not a revision. | Left: the spec says 7 to 40 characters. |
+| 5 | A hex-looking branch name or a tag passes as a revision. | Left: `^{commit}` resolves refs and peels tags; within decision 2. |
+| 6 | A `VERDICT:` line inside a code fence counted as a second verdict. | Fixed test-first: fenced lines are skipped. |
+| 7 | An ambiguous short hash fails, but with the "not a commit" message. | Left: it fails safely; no collision could be built for a test. |
+| survivors | A table without a separator row would drop its first row; any answer containing "missing" would be accepted. | The first is pinned by `test_a_table_without_a_separator_keeps_its_first_row`. The second stays a gap: there is no test for an ambiguous answer. |
+
+At `588e164`, 27 hand mutations of the parser: 26 caught. The survivor, any object type accepted, is equivalent. Full suite and lint pass.

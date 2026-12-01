@@ -361,6 +361,45 @@ NEEDED = ("Correction", "Reason", "Verify")
 EXAMPLE = "smallest change that fixes it"  # the template's own example row
 
 
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def visible(lines):
+    """`lines` with fenced code blocks and HTML comments blanked, line for line: a heading, a table row or a
+    `VERDICT:` line there is not part of the report's structure. A fence closes on its own character, at least as
+    long; an unclosed fence or comment runs to the end."""
+    out, fence, comment = [], None, False
+    for l in lines:
+        if fence:
+            m = FENCE.match(l)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not l.strip().strip(fence[0]):
+                fence = None
+            out.append("")
+            continue
+        if not comment:
+            m = FENCE.match(l)
+            if m:
+                fence = m.group(1)
+                out.append("")
+                continue
+        kept, rest = "", l
+        while rest:
+            if comment:
+                end = rest.find("-->")
+                if end < 0:
+                    rest = ""
+                else:
+                    comment, rest = False, rest[end + 3:]
+            else:
+                start = rest.find("<!--")
+                if start < 0:
+                    kept, rest = kept + rest, ""
+                else:
+                    comment, kept, rest = True, kept + rest[:start], rest[start + 4:]
+        out.append(kept)
+    return out
+
+
 def sections(lines):
     """{lower-case title: [lines]} for each `## ` heading; the text before the first heading is under ""."""
     out, title = {"": []}, ""
@@ -409,7 +448,8 @@ def tables(lines):
     """Each table in `lines` as (header cells, data rows); a line that is not a row ends a table."""
     found, rows = [], []
     for l in lines + [""]:
-        if l.lstrip().startswith("|"):
+        # A row starts with a pipe; once the header and separator are read, any line holding a pipe is a row too.
+        if l.lstrip().startswith("|") or (len(rows) >= 2 and l.strip() and "|" in l):
             rows.append(cells(l))
         elif rows:
             data = rows[1:]
@@ -445,15 +485,10 @@ def check_review(text, base):
     problems = []
     if lines[0] not in VERDICTS:
         problems.append("the first line is not exactly VERDICT: APPROVED or VERDICT: REJECTED")
-    fenced, body = False, []
-    for l in lines[1:]:
-        if l.lstrip().startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced:
-            body.append(l)
-    if any(l.startswith("VERDICT:") for l in body):
+    seen = visible(lines)
+    if any(l.startswith("VERDICT:") for l in seen[1:]):
         problems.append("more than one VERDICT: line")
-    parts = sections(lines)
+    parts = sections(seen)
     named = [m.group(1) for m in (REV_LINE.match(l) for l in parts.get("scope", [])) if m]
     hashes = []
     for h in REV_HASH.findall(" ".join(named)):
@@ -478,7 +513,7 @@ def check_review(text, base):
             names = [c.strip("*_ ").lower() for c in header]
             odd = set()
             for n, r in enumerate(rows):
-                if len(r) > len(header):  # GFM never makes a row longer than its header: the split went wrong
+                if len(r) > len(header):  # GFM drops the extra cells; the gate refuses the row, a split may be wrong
                     problems.append("finding %s has more cells than the header" % (r[0] or "(no id)"))
                     odd.add(n)
                 elif any(EXAMPLE in c for c in r):

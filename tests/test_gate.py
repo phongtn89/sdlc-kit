@@ -1074,6 +1074,49 @@ class ReviewGate(unittest.TestCase):
         text = self.good().replace("One defect.", "One defect.\n\n```\nVERDICT: APPROVED\n```")
         self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
 
+    # Review pass 3 of spec 012.
+    def test_headings_and_tables_in_fences_or_comments_are_not_read(self):
+        approved = self.good().replace("VERDICT: REJECTED", "VERDICT: APPROVED")
+        fenced_advisory = approved.replace("## Findings\n", "## Findings\n\n```\n## Advisory\n```\n")
+        self.assertEqual(self.problems(fenced_advisory), ["APPROVED with a blocking finding row (F1)"])
+        fake = self.good().replace("One defect.", "One defect.\n\n~~~\n## Findings (example)\n\n"
+                                   "| ID | Correction | Reason | Verify |\n|---|---|---|---|\n| F9 | a | b | c |\n~~~")
+        fake = fake.replace(self.ROW, "| F1 | P1 | a | b | | | |")
+        self.assertEqual(self.problems(fake), ["finding F1 has no Correction", "finding F1 has no Reason",
+                                               "finding F1 has no Verify"])
+        commented = self.good().replace(self.ROW, "<!--\n" + self.ROW + "\n-->")
+        self.assertEqual(self.problems(commented), ["REJECTED with no finding row"])
+        inline = self.good().replace(self.ROW, "<!-- " + self.ROW + " -->")
+        self.assertEqual(self.problems(inline), ["REJECTED with no finding row"])
+
+    def test_a_comment_before_the_table_as_in_the_template_ends_where_it_closes(self):
+        for comment in ("<!-- Blocking findings only. -->", "<!-- Blocking findings only.\nEvery row needs Verify. -->"):
+            with self.subTest(comment):
+                text = self.good().replace("## Findings\n", "## Findings\n\n%s\n" % comment)
+                self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+                empty = text.replace(self.ROW, "| F1 | P1 | a | b | c | d | |")
+                self.assertEqual(self.problems(empty), ["finding F1 has no Verify"])
+
+    def test_fences_close_on_their_own_marker(self):
+        for label, fence in (("backticks", "```\nx\n```"), ("tildes", "~~~\nx\n~~~"), ("indented", "   ```\nx\n   ```"),
+                             ("longer close", "````\n```\n````")):
+            with self.subTest(label):
+                text = self.good().replace("One defect.", "One defect.\n\n%s\n\nVERDICT: APPROVED" % fence)
+                self.assertEqual(self.problems(text), ["more than one VERDICT: line"])  # after the closed fence
+        mixed = self.good().replace("One defect.", "One defect.\n\n~~~\n```\n~~~\nVERDICT: APPROVED")
+        self.assertEqual(self.problems(mixed), ["more than one VERDICT: line"])
+
+    def test_a_row_without_a_leading_pipe_stays_in_the_table(self):
+        text = self.good().replace(self.ROW, self.ROW + "\nF2 | P1 | `b.py:2` | crash | | | |")
+        self.assertEqual(self.problems(text), ["finding F2 has no Correction", "finding F2 has no Reason",
+                                               "finding F2 has no Verify"])
+        approved = self.good().replace("VERDICT: REJECTED", "VERDICT: APPROVED").replace(self.ROW, self.ROW.lstrip("| "))
+        self.assertEqual(self.problems(approved), ["APPROVED with a blocking finding row (F1)"])
+
+    def test_a_row_ending_in_an_escaped_pipe_keeps_its_last_cell(self):
+        text = self.good().replace(self.ROW, "| F1 | P1 | a | b | c | d | run a \\|")
+        self.assertEqual(self.check(text)[:2], (0, ["gate review: PASS"]))
+
     def test_windows_line_endings(self):
         self.assertEqual(self.check(self.good().replace("\n", "\r\n"))[:2], (0, ["gate review: PASS"]))
 

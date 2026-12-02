@@ -781,6 +781,19 @@ class GateSkills(Base):
         for needle in ("gate evidence-for-ticks", "after", "verify"):
             self.assertIn(needle, step)
 
+    def test_ship_runs_the_review_gate_on_the_report(self):
+        # Spec 012.
+        step = self.line(self.skill("sdlc-ship"), "gate review")
+        for needle in ("<kit_path>/bin/sdlc gate review . --file", "review report", "blocks the push"):
+            self.assertIn(needle, step)
+
+    def test_readme_documents_the_review_gate(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            row = self.line(f.read(), "| `sdlc gate <name>")
+        for needle in ("`review --file <report>`", "VERDICT:", "Revision:", "Correction, Reason and Verify",
+                       "not whether the findings are right"):
+            self.assertIn(needle, row)
+
     def test_constitution_has_one_gate_rule(self):
         rule = [l for l in managed_block(self.read("AGENTS.md")).split("\n") if "gate approved" in l]
         self.assertEqual(len(rule), 1, rule)

@@ -1,4 +1,4 @@
-"""sdlc gate: mechanical readiness checks (approved, approve, green-at-head, evidence-for-ticks).
+"""sdlc gate: mechanical readiness checks (approved, approve, green-at-head, evidence-for-ticks, review).
 
 Imported by `bin/sdlc` inside `cmd_gate` only. Contract: specs/005-gate-command/contracts/gate.md.
 """
@@ -13,7 +13,7 @@ import unicodedata
 
 import sdlc_verify
 
-GATES = ("approved", "approve", "green-at-head", "evidence-for-ticks")
+GATES = ("approved", "approve", "green-at-head", "evidence-for-ticks", "review")
 DOC_MAX = 2 * 1024 * 1024
 APPROVED_RE = re.compile(
     r"^Approved: (?P<by>[^,\n]+), (?P<date>\d{4}-\d{2}-\d{2}), digest sha256:(?P<hex>[0-9a-f]{64}) "
@@ -353,6 +353,196 @@ def check_ticks(folder, base):
     return [text for _, text in sorted(problems)]
 
 
+VERDICTS = ("VERDICT: APPROVED", "VERDICT: REJECTED")
+REV_HASH = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{7,40}(?![0-9A-Za-z])")
+REV_LINE = re.compile(r"^\s*[-*]?\s*(?:\*\*|__)?Revision(?:\*\*|__)?:(?:\*\*|__)?(.*)$")
+REV_CAP = 4
+NEEDED = ("Correction", "Reason", "Verify")
+EXAMPLE = "smallest change that fixes it"  # the template's own example row
+
+
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def visible(lines):
+    """`lines` with fenced code blocks and HTML comments blanked, line for line: a heading, a table row or a
+    `VERDICT:` line there is not part of the report's structure. A fence closes on its own character, at least as
+    long; an unclosed fence or comment runs to the end."""
+    out, fence, comment = [], None, False
+    for l in lines:
+        if fence:
+            m = FENCE.match(l)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not l.strip().strip(fence[0]):
+                fence = None
+            out.append("")
+            continue
+        if not comment:
+            m = FENCE.match(l)
+            if m:
+                fence = m.group(1)
+                out.append("")
+                continue
+        kept, rest = "", l
+        while rest:
+            if comment:
+                end = rest.find("-->")
+                if end < 0:
+                    rest = ""
+                else:
+                    comment, rest = False, rest[end + 3:]
+            else:
+                start = rest.find("<!--")
+                if start < 0:
+                    kept, rest = kept + rest, ""
+                else:
+                    comment, kept, rest = True, kept + rest[:start], rest[start + 4:]
+        out.append(kept)
+    return out
+
+
+def sections(lines):
+    """{lower-case title: [lines]} for each `## ` heading; the text before the first heading is under ""."""
+    out, title = {"": []}, ""
+    for l in lines:
+        if l.startswith("## "):
+            title = l[3:].strip().lower()
+            out.setdefault(title, [])
+        else:
+            out[title].append(l)
+    return out
+
+
+def split_row(body, code_spans):
+    out, cur, code, i = [], "", False, 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and body[i + 1:i + 2] in ("|", "`"):  # GFM: an escaped pipe or backtick is a literal
+            cur += body[i + 1]
+            i += 2
+            continue
+        if ch == "`" and code_spans:
+            code = not code
+        if ch == "|" and not code:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+        i += 1
+    out.append(cur.strip())
+    return out, code
+
+
+def cells(row):
+    """The cells of a Markdown table row: `\\|` and a `|` inside backticks do not split; with an unbalanced backtick
+    the row is split as if it had none."""
+    body = row.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    out, open_span = split_row(body, True)
+    return split_row(body, False)[0] if open_span else out
+
+
+def tables(lines):
+    """Each table in `lines` as (header cells, data rows); a line that is not a row ends a table."""
+    found, rows = [], []
+    for l in lines + [""]:
+        # A row starts with a pipe; once the header and separator are read, any line holding a pipe is a row too.
+        if l.lstrip().startswith("|") or (len(rows) >= 2 and l.strip() and "|" in l):
+            rows.append(cells(l))
+        elif rows:
+            data = rows[1:]
+            if data and all(re.fullmatch(r":?-+:?", c) for c in data[0] if c):
+                data = data[1:]
+            found.append((rows[0], [r for r in data if any(filled(c) for c in r)]))
+            rows = []
+    return found
+
+
+def filled(cell):
+    return bool(cell) and not re.fullmatch(r"[\s:\-\u2013\u2014]*", cell)
+
+
+def check_revisions(hashes, base):
+    """Problems for the named revisions, checked by one git process (as check_ticks does)."""
+    status, _ = sdlc_verify.git_run(base, "rev-parse", "--verify", "-q", "HEAD")
+    if status in GIT_REASONS:
+        return [GIT_REASONS[status]]
+    if status != "ok":
+        return ["no git repository with a commit here, so revision %s cannot be checked" % ", ".join(hashes)]
+    status, out = sdlc_verify.git_run(base, "cat-file", "--batch-check", input="".join(h + "^{commit}\n" for h in hashes))
+    if status != "ok":
+        return [GIT_REASONS.get(status, "git cat-file failed")]
+    answers = out.split("\n")
+    return ["revision %s is not a commit in this repository" % h for h, a in zip(hashes, answers)
+            if not re.match(r"^[0-9a-f]{40,64} commit \d+$", a)]
+
+
+def check_review(text, base):
+    """List of problems (empty = pass) for a review report in the shape of core/templates/review-report.md."""
+    lines = unify(text.lstrip("\ufeff")).split("\n")
+    problems = []
+    if lines[0] not in VERDICTS:
+        problems.append("the first line is not exactly VERDICT: APPROVED or VERDICT: REJECTED")
+    seen = visible(lines)
+    if any(l.startswith("VERDICT:") for l in seen[1:]):
+        problems.append("more than one VERDICT: line")
+    parts = sections(seen)
+    named = [m.group(1) for m in (REV_LINE.match(l) for l in parts.get("scope", [])) if m]
+    hashes = []
+    for h in REV_HASH.findall(" ".join(named)):
+        if h.lower() not in hashes:
+            hashes.append(h.lower())
+    if not hashes:
+        problems.append("the Scope names no revision")
+    elif len(hashes) > REV_CAP:
+        problems.append("the Scope's Revision line names more than %d revisions" % REV_CAP)
+    else:
+        problems.extend(check_revisions(hashes, base))
+    findings = [t for t in parts if t.startswith("findings")]
+    rows = []
+    if not findings:
+        problems.append("no ## Findings section")
+    else:
+        found = tables(parts[findings[0]])
+        if len(found) > 1:
+            problems.append("more than one table under ## Findings")
+        if found:
+            header, rows = found[0]
+            names = [c.strip("*_ ").lower() for c in header]
+            odd = set()
+            for n, r in enumerate(rows):
+                if len(r) > len(header):  # GFM drops the extra cells; the gate refuses the row, a split may be wrong
+                    problems.append("finding %s has more cells than the header" % (r[0] or "(no id)"))
+                    odd.add(n)
+                elif any(EXAMPLE in c for c in r):
+                    problems.append("finding %s is the template's example row" % (r[0] or "(no id)"))
+                    odd.add(n)
+            for col in NEEDED:
+                if col.lower() not in names:
+                    problems.append("the Findings table has no %s column" % col)
+                    continue
+                i = names.index(col.lower())
+                for n, r in enumerate(rows):
+                    if n not in odd and (i >= len(r) or not filled(r[i])):
+                        problems.append("finding %s has no %s" % (r[0] or "(no id)", col))
+    if lines[0] == VERDICTS[1] and not rows:
+        problems.append("REJECTED with no finding row")
+    if lines[0] == VERDICTS[0] and rows:
+        problems.append("APPROVED with a blocking finding row (%s)" % ", ".join(r[0] or "(no id)" for r in rows))
+    return problems
+
+
+def resolve_file(base, rel, safe_path):
+    if not rel:
+        raise GateError("review needs --file <path to the review report>")
+    try:
+        return safe_path(base, rel)  # refuses `..`, an absolute path and a symlink out of the project
+    except Exception as e:
+        raise GateError(str(e))
+
+
 def verdict(name, problems):
     lines = list(problems)
     lines.append("gate %s: %s" % (name, "PASS" if not problems else "FAIL (%d problems)" % len(problems)))
@@ -368,6 +558,17 @@ def run(target, cfg, args, safe_path):
         raise GateError("--by is only for approve")
     if name == "approve" and args.by is None:
         raise GateError("approve needs --by <name>")
+    report = getattr(args, "file", None)
+    if report is not None and name != "review":
+        raise GateError("--file is only for review")
+    if name == "review":
+        if not report:
+            raise GateError("review needs --file <path to the review report>")
+        if args.spec is not None:
+            raise GateError("review takes no --spec")
+        base, _ = resolve_base(target, cfg, args.repo, safe_path)
+        path = resolve_file(base, report, safe_path)
+        return verdict(name, check_review(read_doc(path, report or "the review report"), base))
     if name == "green-at-head" and args.spec is not None:
         raise GateError("green-at-head takes no --spec")
     if name != "green-at-head" and args.spec is None:

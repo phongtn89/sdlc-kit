@@ -1,6 +1,6 @@
 # Mini-spec: `sdlc gate review` validates a review record (E2.3)
 
-Track: T2 · Status: approved · Owner: phong.ngo.vn · Created: 2026-12-01
+Track: T2 · Status: implemented · Owner: phong.ngo.vn · Created: 2026-12-01
 
 <!-- Roadmap story E2.3, wave 2; depends on E1.3 (`sdlc gate`, spec 005). The review report shape is `core/templates/review-report.md` (rendered to `.sdlc/templates/review-report.md`): the first line is exactly the verdict, a Scope list with a `Revision:` line, and a Findings table whose rows need Correction, Reason and Verify. The `sdlc-review` skill and both reviewer roles ask for that shape; nothing checks it, so a report that says "LGTM", names no revision or rejects without a correction passes as a review. -->
 
@@ -10,12 +10,12 @@ A review is evidence only when it says what it decided, about which revision, an
 
 ## Acceptance
 
-- [ ] `sdlc gate review <dir> --file <path>` reads the report at `<path>` (relative to `<dir>`, inside the project; a path outside it is an error, exit 2, as for the other gates) and prints one line per problem, then `gate review: PASS` or `gate review: FAIL (<n> problems)`, exit 0 or 1
-- [ ] Problems: the first line is not exactly `VERDICT: APPROVED` or `VERDICT: REJECTED` (no leading space, no other text, one verdict); no `Revision:` line in the `## Scope` section, or its value holds no commit hash (7 to 40 hex characters, either alone or as `<base>..<head>`, in backticks or not); a named hash that is not a commit in the repository (`git cat-file -e <hash>^{commit}`)
-- [ ] Findings: each data row of the table under `## Findings` (the header and separator rows and an all-empty row are not data) must have non-empty `Correction`, `Reason` and `Verify` cells, found by the header's column names, not by position; a missing column is one problem; `REJECTED` with no data row is a problem; `APPROVED` with a data row is a problem (a blocking finding under an approval; non-blocking ones go under Advisory)
-- [ ] `sdlc-ship` step 4 runs `python3 <kit_path>/bin/sdlc gate review . --file <the review report>` next to the other gates when the work had a review report, and a failing gate blocks the push; `sdlc lint` passes
-- [ ] README: the gate list names `review`, what it checks and what it does not (it reads the shape, not whether the findings are right)
-- [ ] Negative cases, by test: each problem alone; a pipe inside backticks in a cell does not split it; Windows line endings; a report with Advisory text but an empty Findings table passes as APPROVED; `--spec` given to `review` is an error; a missing file is an error (exit 2)
+- [x] `sdlc gate review <dir> --file <path>` reads the report at `<path>` (relative to `<dir>`, inside the project; a path outside it is an error, exit 2, as for the other gates) and prints one line per problem, then `gate review: PASS` or `gate review: FAIL (<n> problems)`, exit 0 or 1
+- [x] Problems: the first line is not exactly `VERDICT: APPROVED` or `VERDICT: REJECTED` (no leading space, no other text, one verdict); no `Revision:` line in the `## Scope` section, or its value holds no commit hash (7 to 40 hex characters, either alone or as `<base>..<head>`, in backticks or not); a named hash that is not a commit in the repository (`git cat-file -e <hash>^{commit}`)
+- [x] Findings: each data row of the table under `## Findings` (the header and separator rows and an all-empty row are not data) must have non-empty `Correction`, `Reason` and `Verify` cells, found by the header's column names, not by position; a missing column is one problem; `REJECTED` with no data row is a problem; `APPROVED` with a data row is a problem (a blocking finding under an approval; non-blocking ones go under Advisory)
+- [x] `sdlc-ship` step 4 runs `python3 <kit_path>/bin/sdlc gate review . --file <the review report>` next to the other gates when the work had a review report, and a failing gate blocks the push; `sdlc lint` passes
+- [x] README: the gate list names `review`, what it checks and what it does not (it reads the shape, not whether the findings are right)
+- [x] Negative cases, by test: each problem alone; a pipe inside backticks in a cell does not split it; Windows line endings; a report with Advisory text but an empty Findings table passes as APPROVED; `--spec` given to `review` is an error; a missing file is an error (exit 2)
 
 Verify: `python3 -B -m unittest tests.test_gate -v`, the full suite, and `python3 bin/sdlc lint`
 

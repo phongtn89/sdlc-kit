@@ -48,3 +48,7 @@ A third fresh read-only agent (2026-12-01) confirmed the pass-2 F1 closed and fo
 | gaps | No tests for `~~~` or indented fences, a fence that closes, a row ending in `\|`, or content after a closed comment. | Tests added, including the template's comment before the table. |
 
 At `63f3a5a`, 10 hand mutations of the new code: 9 caught. The survivor, stripping a trailing escaped pipe, is equivalent: only the cell text changes. A report made from the real template behaves as intended: a filled rejection passes, an approval that keeps a finding fails, and the bare template fails three ways. Full suite and lint pass.
+
+## Owner decision (2026-12-02)
+
+phong.ngo.vn accepted the change after pass 3 and approved the merge in chat, with its pass-3 findings fixed and no fourth pass. No review pass ended APPROVED: each of the three found a new P2 Markdown edge case in the hand-written table parser that let a malformed report pass, and each was fixed test-first. The reports the gate reads come from the kit's own reviewer agents, so these are robustness gaps, not attacks. Further parser cases are follow-ups.

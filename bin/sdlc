@@ -1162,14 +1162,16 @@ def build_parser():
     add("next-spec", cmd_next_spec, "Print the next free 3-digit spec prefix.")
     sp = add("verify", cmd_verify, "Run the configured commands once and write .sdlc/evidence/verify.json.")
     sp.add_argument("--repo", help="workspace repo name (uses repos.<name>.commands)")
-    sp = add("gate", cmd_gate, "Mechanical readiness checks: approved, approve, green-at-head, evidence-for-ticks, review.",
+    sp = add("gate", cmd_gate, "Mechanical readiness checks: approved, approve, green-at-head, evidence-for-ticks, review, scope.",
              dir_=False)
-    sp.add_argument("name", help="approved | approve | green-at-head | evidence-for-ticks | review")
+    sp.add_argument("name", help="approved | approve | green-at-head | evidence-for-ticks | review | scope")
     sp.add_argument("dir", help="project directory (must exist)")
     sp.add_argument("--spec", help="feature: NNN or a folder inside spec_dir")
     sp.add_argument("--repo", help="workspace repo name")
     sp.add_argument("--by", help="approver's name (approve only)")
-    sp.add_argument("--file", help="the review report to check (review only), relative to the project")
+    sp.add_argument("--file", help="the review report (review) or the scope file (scope), relative to the project")
+    sp.add_argument("--base", dest="base", help="scope only: branch, tag or commit to measure from "
+                    "(default: origin/HEAD, main or master)")
     sp = add("budget", cmd_budget, "Compare the diff and a unit's turns with budget.* (read-only).")
     sp.add_argument("--repo", help="workspace repo name")
     sp.add_argument("--base", help="branch, tag or commit to measure from (default: origin/HEAD, main or master)")

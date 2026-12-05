@@ -27,11 +27,12 @@ user-invocable: true
 4. **Fill `plan.md`** from the template, keeping each section only if it earns its place:
    - Technical context: runtime, dependencies, storage, test tooling, constraints. Unknowns become `research.md` items, resolved before tasks.
    - Constitution check: every principle passes, or the violation is justified under *Complexity justifications*.
+   - Boundaries & state: keep this section even when it holds only `N/A because <reason>` lines. When the feature crosses a component or service boundary, owns a stateful entity, or changes either, write invariants, boundary rules (allowed and forbidden calls between components, each forbidden one with its source) and state transitions as id'd rows here, not in data-model.md, and put every row id in the Test strategy table.
    - Failure modes: timeouts, retries, idempotency, concurrency, partial failure, replay, ordering, rollback. Cover only the cases that can actually occur.
    - Security and observability: run the triggered checklists and note the outcomes.
    - Test strategy: the test seam for each scenario (public interface), the RED command for each, and the integration or e2e boundary where mocks can't prove the behaviour.
    - Rollout and rollback: order of deploy across services, flags, the migration expand/contract steps.
-5. **Contracts and data, only if the feature changes them.** Write `data-model.md` (entities, ownership, invariants, state transitions) and `contracts/` (request, response and event shapes, error cases, versioning). If the contract lives in another repository, the plan names that dependency and its owner. Don't fork it locally.
+5. **Contracts and data, only if the feature changes them.** Write `data-model.md` (entities and ownership) and `contracts/` (request, response and event shapes, error cases, versioning). If the contract lives in another repository, the plan names that dependency and its owner. Don't fork it locally.
 6. **Size it.** Estimate the changed lines and the seams against `.sdlc/config.json` → `budget`. Above `reassess_lines`, simplify first. Split only into deliverables that are independent (separate owner, repo or risk), never into "code now, tests later".
 7. **Report**: the plan path, the chosen approach in 2 lines, any ADRs drafted, open research items, size estimate, and the next step `sdlc-tasks`.
 

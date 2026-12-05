@@ -1139,5 +1139,259 @@ class ReviewGate(unittest.TestCase):
         self.assertIn("--file is only for review", out + err)
 
 
+SCOPE = """# Issue: demo
+
+## Allowed paths
+
+- `src/`
+- `README.md`
+
+## Forbidden paths
+
+- `src/contracts/`
+"""
+
+
+class ScopeGate(unittest.TestCase):
+    """Spec 013: `sdlc gate scope` compares the changed paths with a scope file."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.d = os.path.join(self._tmp.name, "proj")
+        os.mkdir(self.d)
+        git(self.d, "init", "-q", "-b", "main")
+        self.write("src/a.py", "a = 1\n")
+        self.write("src/contracts/c.md", "c\n")
+        self.write("README.md", "r\n")
+        self.write("other.txt", "o\n")
+        self.write(".gitignore", "ignored/\n")
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-q", "-m", "one")
+        git(self.d, "switch", "-q", "-c", "work")
+
+    def write(self, rel, text):
+        full = os.path.join(self.d, *rel.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", newline="") as f:
+            f.write(text)
+
+    def check(self, scope=SCOPE, *extra, rel=".scope.md"):
+        # the scope file is ignored by git here, as a file CI writes from the issue body would be
+        with open(os.path.join(self.d, ".git", "info", "exclude"), "a") as f:
+            f.write(rel + "\n")
+        self.write(rel, scope)
+        code, out, err = run("gate", "scope", self.d, "--file", rel, *extra)
+        return code, out.strip().splitlines(), err
+
+    def problems(self, scope=SCOPE, *extra):
+        code, lines, err = self.check(scope, *extra)
+        self.assertEqual(code, 1, lines + [err])
+        self.assertEqual(lines[-1], "gate scope: FAIL (%d problems)" % (len(lines) - 1), lines)
+        return lines[:-1]
+
+    def test_changes_inside_the_allowed_paths_pass(self):
+        self.write("src/a.py", "a = 2\n")
+        self.write("src/new/b.py", "b = 1\n")
+        git(self.d, "commit", "-q", "-am", "two")
+        self.write("README.md", "r2\n")
+        code, lines, err = self.check()
+        self.assertEqual((code, lines), (0, ["gate scope: PASS"]), err)
+
+    def test_a_path_outside_the_allowed_paths_is_a_problem(self):
+        self.write("other.txt", "changed\n")
+        self.write("src/a.py", "a = 2\n")
+        self.assertEqual(self.problems(), ["other.txt: not in the allowed paths"])
+
+    def test_forbidden_wins_over_allowed(self):
+        self.write("src/contracts/c.md", "changed\n")
+        self.assertEqual(self.problems(), ["src/contracts/c.md: forbidden by src/contracts/"])
+
+    def test_one_line_per_path_and_committed_staged_and_untracked_all_count(self):
+        self.write("other.txt", "committed\n")
+        git(self.d, "commit", "-q", "-am", "two")
+        self.write("staged.txt", "s\n")
+        git(self.d, "add", "staged.txt")
+        self.write("docs/untracked.md", "u\n")
+        self.write("ignored/x.txt", "not seen\n")
+        self.assertEqual(self.problems(), ["docs/untracked.md: not in the allowed paths",
+                                           "other.txt: not in the allowed paths",
+                                           "staged.txt: not in the allowed paths"])
+
+    def test_a_rename_counts_as_both_paths_and_a_delete_counts(self):
+        git(self.d, "mv", "src/a.py", "moved.py")
+        git(self.d, "rm", "-q", "other.txt")
+        git(self.d, "commit", "-q", "-m", "move")
+        self.assertEqual(self.problems(), ["moved.py: not in the allowed paths", "other.txt: not in the allowed paths"])
+        scope = "## Allowed paths\n- moved.py\n- other.txt\n"
+        self.assertEqual(self.problems(scope), ["src/a.py: not in the allowed paths"])  # the old path of the rename
+
+    def test_a_star_stays_in_one_segment_and_two_stars_cross(self):
+        self.write("src/a.py", "a = 2\n")
+        self.write("src/deep/er/b.py", "b\n")
+        self.write("srcx.py", "x\n")
+        one = self.problems("## Allowed paths\n- `src/*.py`\n")
+        self.assertEqual(one, ["src/deep/er/b.py: not in the allowed paths", "srcx.py: not in the allowed paths"])
+        two = self.problems("## Allowed paths\n- `src/**/*.py`\n")
+        self.assertEqual(two, ["srcx.py: not in the allowed paths"])  # `**/` also matches no segment: src/a.py
+        self.assertEqual(self.problems("## Allowed paths\n- `src/**`\n"), ["srcx.py: not in the allowed paths"])
+
+    def test_an_exact_pattern_is_literal_and_case_sensitive(self):
+        self.write("README.md", "r2\n")
+        self.write("READMExmd", "x\n")
+        got = self.problems("## Allowed paths\n- README.md\n")
+        self.assertIn("READMExmd: not in the allowed paths", got)  # a dot is not a wildcard
+        self.assertNotIn("README.md: not in the allowed paths", got)
+        self.write("src/a.py", "a = 2\n")
+        self.assertIn("src/a.py: not in the allowed paths", self.problems("## Allowed paths\n- `SRC/`\n- README.md\n"))
+
+    def test_the_file_is_read_as_markdown(self):
+        self.write("other.txt", "changed\n")
+        scope = ("Intro.\r\n\r\n### Allowed paths ###\r\n\r\n* the docs: `other.txt` and more\r\n"
+                 "+ src/\r\n\r\n# Notes\r\n- `everything/`\r\n")
+        self.assertEqual(self.check(scope)[:2], (0, ["gate scope: PASS"]))
+        fenced = "## Allowed paths\n- `src/`\n```\n- `other.txt`\n```\n<!-- - `other.txt` -->\n"
+        self.assertEqual(self.problems(fenced), ["other.txt: not in the allowed paths"])
+        self.assertEqual(self.problems("## Allowed paths in this issue\n- `other.txt`\n"), ["no allowed paths"])
+
+    def test_no_allowed_paths_is_a_problem_and_no_change_passes(self):
+        for scope in ("", "## Allowed paths\n\nNone.\n", "## Forbidden paths\n- `src/`\n"):
+            with self.subTest(scope):
+                self.assertEqual(self.problems(scope), ["no allowed paths"])
+        self.assertEqual(self.check("## Allowed paths\n- `nothing/`\n")[:2], (0, ["gate scope: PASS"]))
+
+    def test_nothing_is_allowed_implicitly(self):
+        for rel in (".sdlc/config.json", ".claude/settings.json", "specs/001-x/tasks.md", "package-lock.json"):
+            self.write(rel, "{}\n")
+        self.assertEqual(len(self.problems()), 4)
+
+    def test_a_changed_scope_file_is_a_problem_whatever_the_patterns_say(self):
+        self.write("scope.md", "## Allowed paths\n- `**`\n")
+        git(self.d, "add", "scope.md")
+        git(self.d, "commit", "-q", "-m", "scope")
+        code, out, err = run("gate", "scope", self.d, "--file", "scope.md")
+        self.assertEqual((code, out.strip().splitlines()),
+                         (1, ["scope.md: the scope file changed", "gate scope: FAIL (1 problems)"]), err)
+        self.write("new-scope.md", "## Allowed paths\n- `**`\n")  # untracked
+        code, out, err = run("gate", "scope", self.d, "--file", "new-scope.md")
+        self.assertIn("new-scope.md: the scope file changed", out)
+        git(self.d, "switch", "-q", "main")
+        git(self.d, "merge", "-q", "work")
+        os.remove(os.path.join(self.d, "new-scope.md"))
+        git(self.d, "switch", "-q", "-c", "next")
+        code, out, err = run("gate", "scope", self.d, "--file", "scope.md")
+        self.assertEqual((code, out.strip()), (0, "gate scope: PASS"), err)  # unchanged since the base
+
+    def test_the_base(self):
+        self.write("other.txt", "two\n")
+        git(self.d, "commit", "-q", "-am", "two")
+        self.write("src/a.py", "a = 3\n")
+        git(self.d, "commit", "-q", "-am", "three")
+        self.assertEqual(self.problems(), ["other.txt: not in the allowed paths"])
+        self.assertEqual(self.check(SCOPE, "--base", "HEAD~1")[:2], (0, ["gate scope: PASS"]))
+        for bad in ("nope", "--oops"):
+            code, lines, err = self.check(SCOPE, "--base=" + bad)
+            self.assertEqual(code, 2, lines)
+            self.assertIn("unknown base", "".join(lines) + err)
+        git(self.d, "branch", "-m", "main", "trunk")
+        code, lines, err = self.check()
+        self.assertEqual(code, 2, lines)
+        self.assertIn("pass --base", "".join(lines) + err)
+
+    def test_bad_patterns_and_usage_errors_are_exit_2(self):
+        for item in ("/etc/passwd", "../other/", "src/../x", "``"):
+            with self.subTest(item):
+                code, lines, err = self.check("## Allowed paths\n- `%s`\n" % item)
+                self.assertEqual(code, 2, lines)
+                self.assertIn("bad path pattern", "".join(lines) + err)
+        self.check()
+        for args, needle in (([], "--file"), (["--file", ".scope.md", "--spec", "005"], "takes no --spec"),
+                             (["--file", ".scope.md", "--by", "x"], "--by is only for approve"),
+                             (["--file", "nope.md"], "missing"), (["--file", "../outside.md"], "")):
+            with self.subTest(args):
+                code, out, err = run("gate", "scope", self.d, *args)
+                self.assertEqual(code, 2, out + err)
+                self.assertIn(needle, out + err)
+        code, out, err = run("gate", "review", self.d, "--file", ".scope.md", "--base", "main")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("--base is only for scope", out + err)
+
+    def test_no_repository_or_no_commit_fails_with_the_reason(self):
+        bare = os.path.join(self._tmp.name, "bare")
+        os.mkdir(bare)
+        with open(os.path.join(bare, "scope.md"), "w") as f:
+            f.write(SCOPE)
+        for init in (False, True):
+            if init:
+                git(bare, "init", "-q")
+            code, out, err = run("gate", "scope", bare, "--file", "scope.md")
+            self.assertEqual((code, out.strip().splitlines()), (1, [
+                "HEAD unresolved (no repository or no commit)", "gate scope: FAIL (1 problems)"]), err)
+
+    def test_a_workspace_repo(self):
+        ws = os.path.join(self._tmp.name, "ws")
+        os.makedirs(os.path.join(ws, ".sdlc"))
+        os.rename(self.d, os.path.join(ws, "app"))
+        with open(os.path.join(ws, ".sdlc", "config.json"), "w") as f:
+            json.dump({"repos": {"app": {"path": "app"}}}, f)
+        self.d = os.path.join(ws, "app")
+        self.write("other.txt", "changed\n")
+        self.write(".scope.md", SCOPE)
+        code, out, err = run("gate", "scope", ws, "--repo", "app", "--file", ".scope.md")
+        self.assertEqual((code, out.strip().splitlines()), (1, [  # the untracked scope file is a change too
+            ".scope.md: the scope file changed", "other.txt: not in the allowed paths", "gate scope: FAIL (2 problems)"]), err)
+
+    def test_review1_f1_a_scope_file_swapped_for_a_symlink_is_a_change(self):
+        self.write("specs/013/scope.md", SCOPE)
+        git(self.d, "add", "-A")
+        git(self.d, "commit", "-q", "-m", "scope")
+        git(self.d, "switch", "-q", "main")
+        git(self.d, "merge", "-q", "work")
+        git(self.d, "switch", "-q", "-c", "next")
+        self.write("ignored/x.md", "## Allowed paths\n- `**`\n")
+        os.remove(os.path.join(self.d, "specs", "013", "scope.md"))
+        os.symlink(os.path.join(self.d, "ignored", "x.md"), os.path.join(self.d, "specs", "013", "scope.md"))
+        self.write("other.txt", "changed\n")
+        code, out, err = run("gate", "scope", self.d, "--file", "specs/013/scope.md")
+        self.assertEqual((code, out.strip().splitlines()), (1, [
+            "specs/013/scope.md: the scope file changed", "gate scope: FAIL (1 problems)"]), err)
+        os.remove(os.path.join(self.d, "specs", "013", "scope.md"))
+        os.rmdir(os.path.join(self.d, "specs", "013"))
+        self.write("ignored/013/scope.md", "## Allowed paths\n- `**`\n")
+        os.symlink(os.path.join(self.d, "ignored", "013"), os.path.join(self.d, "specs", "013"))
+        code, out, err = run("gate", "scope", self.d, "--file", "specs/013/scope.md")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("specs/013/scope.md: the scope file changed", out)
+
+    def test_review1_f2_a_folder_inside_a_repository_is_refused(self):
+        self.write("app/.scope.md", "## Allowed paths\n- `**`\n")
+        self.write("other.txt", "changed\n")
+        code, out, err = run("gate", "scope", os.path.join(self.d, "app"), "--file", ".scope.md")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("repository root", out + err)
+
+    def test_review1_f3_setext_headings_are_headings(self):
+        self.write("src/contracts/c.md", "changed\n")
+        scope = "Allowed paths\n===\n- `src/`\n\nForbidden paths\n---------------\n- `src/contracts/`\n"
+        self.assertEqual(self.problems(scope), ["src/contracts/c.md: forbidden by src/contracts/"])
+        other = "## Allowed paths\n- `README.md`\n\nNotes\n-----\n- `src/`\n"
+        self.assertEqual(self.problems(other), ["src/contracts/c.md: not in the allowed paths"])
+
+    def test_review2_f4_an_underline_is_a_heading_only_after_a_whole_paragraph(self):
+        self.write("src/a.py", "a = 2\n")
+        head = "## Allowed paths\n- `src/`\n\n## Forbidden paths\n- `src/contracts/`\n"
+        for label, between in (("an item's continuation line", "  shared with the app\n---\n"),
+                               ("a continuation after a blank line", "\n  shared with the app\n---\n"),
+                               ("a blockquote", "\n> ask first\n---\n"),
+                               ("indented code", "\n    code\n---\n"),
+                               ("a thematic break", "\n---\n")):
+            with self.subTest(label):  # none of these ends the Forbidden section
+                self.assertEqual(self.problems(head + between + "- `src/a.py`\n"), ["src/a.py: forbidden by src/a.py"])
+        two_lines = "## Allowed paths\n- `README.md`\n\nThe reviewer may widen these\nAllowed paths\n---\n- `src/`\n"
+        self.assertEqual(self.problems(two_lines), ["src/a.py: not in the allowed paths"])  # the title is both lines
+        ends = head + "\nNotes\n-----\n- `src/a.py`\n"
+        self.assertEqual(self.check(ends)[:2], (0, ["gate scope: PASS"]))  # a real heading does end the section
+
+
 if __name__ == "__main__":
     unittest.main()

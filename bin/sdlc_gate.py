@@ -1,4 +1,4 @@
-"""sdlc gate: mechanical readiness checks (approved, approve, green-at-head, evidence-for-ticks, review).
+"""sdlc gate: mechanical readiness checks (approved, approve, green-at-head, evidence-for-ticks, review, scope).
 
 Imported by `bin/sdlc` inside `cmd_gate` only. Contract: specs/005-gate-command/contracts/gate.md.
 """
@@ -13,7 +13,7 @@ import unicodedata
 
 import sdlc_verify
 
-GATES = ("approved", "approve", "green-at-head", "evidence-for-ticks", "review")
+GATES = ("approved", "approve", "green-at-head", "evidence-for-ticks", "review", "scope")
 DOC_MAX = 2 * 1024 * 1024
 APPROVED_RE = re.compile(
     r"^Approved: (?P<by>[^,\n]+), (?P<date>\d{4}-\d{2}-\d{2}), digest sha256:(?P<hex>[0-9a-f]{64}) "
@@ -534,9 +534,134 @@ def check_review(text, base):
     return problems
 
 
-def resolve_file(base, rel, safe_path):
+HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$")
+ITEM = re.compile(r"^[ \t]*[-*+][ \t]+(.*)$")
+SETEXT = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+SCOPE_TITLES = {"Allowed paths": "allowed", "Forbidden paths": "forbidden"}
+
+
+def scope_patterns(text):
+    """{"allowed": [...], "forbidden": [...]} from the bullet items under the two headings of a scope file. A
+    pattern is the item's first backtick span, or the whole item. Fenced blocks and comments are not read. A
+    heading is an ATX one (`## Title`) or a setext one: a paragraph underlined with `=` or `-`, whose text is the
+    whole paragraph. An underline after a list item, a quote, code or a blank line is a thematic break."""
+    out, current = {"allowed": [], "forbidden": []}, None
+    para, fresh, in_item = [], True, False  # the open paragraph; at a block start; inside a list item
+    for line in visible(unify(text).split("\n")):
+        m = HEADING.match(line)
+        if m:
+            current, para, fresh, in_item = SCOPE_TITLES.get(m.group(1)), [], True, False
+            continue
+        if SETEXT.match(line):  # under a paragraph it makes that whole paragraph a heading; else a thematic break
+            if para:
+                current = SCOPE_TITLES.get(" ".join(para))
+            para, fresh, in_item = [], True, False
+            continue
+        if not line.strip():
+            para, fresh = [], True
+            continue
+        m = ITEM.match(line)
+        if not m:
+            indent = len(line) - len(line.lstrip(" \t"))
+            if para:
+                para.append(line.strip())
+            elif fresh and indent <= 3 and not line.lstrip().startswith(">") and not (in_item and indent >= 2):
+                para, in_item = [line.strip()], False
+            fresh = False  # anything else continues an item, a quote or code: no paragraph, so no heading
+            continue
+        para, fresh, in_item = [], False, True
+        if not current:
+            continue
+        span = re.search(r"`([^`]*)`", m.group(1))
+        pattern = (span.group(1) if span else m.group(1)).strip()
+        if not pattern or pattern.startswith("/") or ".." in pattern.split("/"):
+            raise GateError("bad path pattern %r: it must be non-empty, relative and without `..`" % pattern)
+        out[current].append(pattern)
+    return out
+
+
+def pattern_re(pattern):
+    """`*` stays inside one path segment, `**` crosses segments (`**/` also matches no segment), a trailing `/`
+    takes everything under the folder; anything else is literal."""
+    if pattern.endswith("/"):
+        return re.compile(re.escape(pattern) + r".*\Z", re.S)
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + r"(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + r".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + r"[^/]*", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + r"\Z", re.S)
+
+
+def changed_paths(base, ref):
+    """(sorted changed paths relative to `base`, problem or None): everything that differs between the merge-base
+    of `ref` and the working tree, committed or not, untracked files included; a rename is both of its paths."""
+    def git(*args):
+        return sdlc_verify.git_run(base, *args)
+
+    def known(name):
+        return git("rev-parse", "--verify", "-q", name + "^{commit}")[0] == "ok"
+
+    status, out = git("rev-parse", "--verify", "-q", "HEAD^{commit}")
+    if status != "ok":
+        return [], {"nogit": "git not found", "timeout": "git timed out"}.get(
+            status, "HEAD unresolved (no repository or no commit)")
+    if ref is None:
+        status, out = git("symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+        ref = out.strip() if status == "ok" and out.strip() and known(out.strip()) else next(
+            (n for n in ("main", "master") if known(n)), None)
+        if ref is None:
+            raise GateError("no default branch found (origin/HEAD, main or master); pass --base <ref>")
+    elif ref.startswith("-") or not known(ref):
+        raise GateError("unknown base: %s" % ref)
+    status, out = git("rev-parse", "--show-prefix")
+    if status == "ok" and out.strip():
+        raise GateError("scope needs the repository root as <dir> (or as the --repo folder): %s is inside a "
+                        "repository, so changes outside it would not be seen" % out.strip())
+    status, out = git("merge-base", ref, "HEAD")
+    if status != "ok" or not out.strip():
+        return [], "no common history between %s and HEAD" % ref
+    paths = set()
+    for args in (("diff", "--name-only", "--no-renames", "--relative", "-z", out.strip(), "--", "."),
+                 ("ls-files", "--others", "--exclude-standard", "-z", "--", ".")):
+        status, listed = git(*args)
+        if status != "ok":
+            return [], "git timed out" if status == "timeout" else "git %s failed" % args[0]
+        paths.update(filter(None, listed.split("\0")))
+    return sorted(paths), None
+
+
+def check_scope(text, base, ref, scope_rels):
+    """List of problems (empty = pass): a changed path that is forbidden, not allowed, or the scope file itself
+    (`scope_rels`: its path as given and as resolved, so a file or folder swapped for a symlink is seen)."""
+    patterns = scope_patterns(text)
+    if not patterns["allowed"]:
+        return ["no allowed paths"]
+    allowed = [pattern_re(p) for p in patterns["allowed"]]
+    forbidden = [(p, pattern_re(p)) for p in patterns["forbidden"]]
+    paths, problem = changed_paths(base, ref)
+    if problem:
+        return [problem]
+    problems = []
+    for path in paths:
+        hit = next((p for p, rx in forbidden if rx.match(path)), None)
+        if path in scope_rels:
+            problems.append("%s: the scope file changed" % path)
+        elif hit is not None:
+            problems.append("%s: forbidden by %s" % (path, hit))
+        elif not any(rx.match(path) for rx in allowed):
+            problems.append("%s: not in the allowed paths" % path)
+    return problems
+
+
+def resolve_file(base, rel, safe_path, name="review", what="the review report"):
     if not rel:
-        raise GateError("review needs --file <path to the review report>")
+        raise GateError("%s needs --file <path to %s>" % (name, what))
     try:
         return safe_path(base, rel)  # refuses `..`, an absolute path and a symlink out of the project
     except Exception as e:
@@ -559,8 +684,19 @@ def run(target, cfg, args, safe_path):
     if name == "approve" and args.by is None:
         raise GateError("approve needs --by <name>")
     report = getattr(args, "file", None)
-    if report is not None and name != "review":
-        raise GateError("--file is only for review")
+    if report is not None and name not in ("review", "scope"):
+        raise GateError("--file is only for review and scope")
+    ref = getattr(args, "base", None)
+    if ref is not None and name != "scope":
+        raise GateError("--base is only for scope")
+    if name == "scope":
+        if args.spec is not None:
+            raise GateError("scope takes no --spec")
+        base, _ = resolve_base(target, cfg, args.repo, safe_path)
+        path = resolve_file(base, report, safe_path, "scope", "the scope file")
+        rels = {os.path.relpath(os.path.realpath(path), os.path.realpath(base)).replace(os.sep, "/"),
+                os.path.normpath(report).replace(os.sep, "/")}
+        return verdict(name, check_scope(read_doc(path, report), base, ref, rels))
     if name == "review":
         if not report:
             raise GateError("review needs --file <path to the review report>")

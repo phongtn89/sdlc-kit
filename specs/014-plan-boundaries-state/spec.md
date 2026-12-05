@@ -1,6 +1,6 @@
 # Mini-spec: invariants, boundary rules and state transitions in the plan
 
-Track: T2 · Status: approved <!-- draft | approved --> · Owner: phong.ngo.vn · Created: 2026-12-06
+Track: T2 · Status: implemented <!-- draft | approved --> · Owner: phong.ngo.vn · Created: 2026-12-06
 
 <!-- Not a roadmap story yet: step 3 of the 2026-12-06 audit against the "upgrade pillars" proposal (Pillar A, executable architecture specs). The fleet's Technical Concept template (jtl-platform-shop-standards, `templates/confluence/technical-concept.md`, version 2, owned by its spec 021) already holds invariants, interfaces, failure modes and idempotency, but as prose; the owner chose to add the fixed tables to the kit's own plan template instead (2026-12-06, in chat), knowing that in the pilot workspace only repos on the kit's process use it. Today `sdlc-plan` step 5 asks for "invariants, state transitions" in `data-model.md`, which is optional and has no template, and `sdlc-analyze` checks neither. The pattern is the Value gate (spec 001 lesson L3): a template field, one analyze check and a content test. -->
 

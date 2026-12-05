@@ -1,6 +1,6 @@
 # Mini-spec: `sdlc gate scope` checks a change against its allowed paths
 
-Track: T2 · Status: approved <!-- draft | approved --> · Owner: phong.ngo.vn · Created: 2026-12-06
+Track: T2 · Status: implemented <!-- draft | approved --> · Owner: phong.ngo.vn · Created: 2026-12-06
 
 <!-- Not a roadmap story yet: it comes from the 2026-12-06 audit of the kit against the "upgrade pillars" proposal (Pillar B, scope lock). The issue packet itself is out of scope: the pilot fleet already has it (`create-implementation-issue`, its template, a triage verdict, a readiness script and a PR size guardrail), so a second packet format in the kit would be a copy. What nothing checks today, in the kit or in the fleet, is which paths a change may touch: `sdlc budget` and the fleet's guardrail count lines and files, and the task line's `files:` field is prose. A small change can still edit a shared contract or add a dependency. Builds on spec 005 (`sdlc gate`) and reuses spec 008's way of finding the changed paths. -->
 

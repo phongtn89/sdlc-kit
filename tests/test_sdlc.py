@@ -324,6 +324,54 @@ class RealKitRules(Base):
         self.assertIn("threshold", line[0])
 
 
+    def test_plan_template_has_boundaries_and_state_tables(self):
+        """Spec 014: invariants, boundary rules and state transitions as id'd rows in the plan template."""
+        self.assertEqual(run("install", self.d, kit=ROOT)[0], 0)
+        plan = self.read(".sdlc/templates/plan.md")
+        start, end = plan.index("## Boundaries & state"), plan.index("## Failure modes")
+        self.assertLess(plan.index("## Data model / contracts"), start)
+        self.assertLess(start, end)
+        section = plan[start:end]
+        for header in ("| ID | Invariant (always true) | Enforced by | Test |",
+                       "| ID | From | To | Allowed or forbidden | Via (contract) | Source |",
+                       "| ID | Entity | From | Event | Guard | To | On failure or retry | Idempotency key |"):
+            self.assertIn(header, section)
+        for needle in ("INV-1", "BND-1", "ST-1", "N/A because", "Test strategy", "Keep this section in every plan"):
+            self.assertIn(needle, section)
+
+    def test_analyze_checks_boundaries_and_state_rows(self):
+        """Spec 014: an untested INV-, BND- or ST- row and a missing table are HIGH findings."""
+        self.assertEqual(run("install", self.d, kit=ROOT)[0], 0)
+        analyze = self.read(".claude/skills/sdlc-analyze/SKILL.md")
+        coverage = [l for l in analyze.split("\n") if "**Coverage**" in l]
+        self.assertEqual(len(coverage), 1, coverage)
+        for needle in ("`INV-`", "`BND-`", "`ST-`", "Test strategy", "HIGH"):
+            self.assertIn(needle, coverage[0])
+        feasibility = [l for l in analyze.split("\n") if "**Feasibility**" in l]
+        self.assertEqual(len(feasibility), 1, feasibility)
+        for needle in ("Boundaries & state", "N/A because", "second service", "HIGH"):
+            self.assertIn(needle, feasibility[0])
+
+    def test_plan_skill_points_at_boundaries_and_state(self):
+        """Spec 014: sdlc-plan puts invariants, boundary rules and transitions in the section, not in data-model.md."""
+        self.assertEqual(run("install", self.d, kit=ROOT)[0], 0)
+        plan = self.read(".claude/skills/sdlc-plan/SKILL.md")
+        step = [l for l in plan.split("\n") if "Boundaries & state" in l]
+        self.assertEqual(len(step), 1, step)
+        for needle in ("invariants", "boundary rules", "state transitions", "Test strategy", "data-model.md"):
+            self.assertIn(needle, step[0])
+        model = [l for l in plan.split("\n") if "Write `data-model.md`" in l]
+        self.assertEqual(len(model), 1, model)
+        self.assertNotIn("state transitions", model[0])  # one home for each rule
+        # review1 A1: the instruction is not under step 5, which applies only when contracts or data change
+        lines = plan.split("\n")
+        at = lines.index(step[0])
+        step4 = next(i for i, l in enumerate(lines) if l.startswith("4. "))
+        step5 = next(i for i, l in enumerate(lines) if l.startswith("5. "))
+        self.assertTrue(step4 < at < step5, (step4, at, step5))
+        for needle in ("crosses a component or service boundary", "even when"):  # review1 A2: kept, not deleted
+            self.assertIn(needle, step[0])
+
 class DenseModule(Base):
     """The real modules/dense, rendered with the real kit."""
     KIT = os.environ.get("SDLC_TEST_KIT", ROOT)  # override only to check that this class catches breakage

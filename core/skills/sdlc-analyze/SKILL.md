@@ -22,11 +22,11 @@ user-invocable: true
 
 1. **Build the traceability table**: FR / SC → scenario → plan section → task IDs.
 2. **Run the passes** and record each finding with an ID (`A1…`), a severity, and its location (`file:line` or ID):
-   - **Coverage**: an FR with no task; a task with no FR or plan item; an SC with no verification.
+   - **Coverage**: an FR with no task; a task with no FR or plan item; an SC with no verification; an `INV-`, `BND-` or `ST-` row of plan.md's Boundaries & state section whose id is in no Test strategy row, or whose test has no task (HIGH: a design rule nothing checks).
    - **Consistency**: the spec, plan and tasks disagree (names, counts, behaviour, data shapes); terms are used differently from the glossary.
    - **Quality**: run the requirements-quality checklist over the spec (vague, unmeasurable, untestable or missing failure cases).
    - **Constitution**: a principle is violated without a justification (layer-phased tasks, tests deferred, speculative abstraction, unverified steps).
-   - **Feasibility**: a verify step that can't run; a blocked-by cycle; `[P]` tasks with overlapping files; unresolved research; an SC that is a measured threshold while plan.md's Value gate is missing or has no result (HIGH: the value is untested before building).
+   - **Feasibility**: a verify step that can't run; a blocked-by cycle; `[P]` tasks with overlapping files; unresolved research; an SC that is a measured threshold while plan.md's Value gate is missing or has no result (HIGH: the value is untested before building); plan.md's Seams list a contract or a second service while its Boundaries & state section, or one of its three tables, is missing without an `N/A because <reason>` line (HIGH).
    - **Conflicts**: contradiction with an accepted ADR, `AGENTS.md`, or another spec that owns the same capability (search `spec_dir`).
 3. **Severity**:
    - CRITICAL: a constitution violation, a missing P1 coverage, or a contradiction that blocks implementation.

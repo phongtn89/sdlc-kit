@@ -52,6 +52,30 @@ Spec: [spec.md](spec.md) · Status: draft · Created: [YYYY-MM-DD]
 - [data-model.md](data-model.md)
 - [contracts/](contracts/)
 
+## Boundaries & state
+
+<!-- Keep this section in every plan, even when it holds only `N/A because <reason>` lines. Fill it when the feature crosses a component or service boundary, owns a stateful entity, or changes either. Keep all three tables; replace a table that does not apply with one line, `N/A because <reason>`. Each row has an id, and every id must appear in the Test strategy table below, so each rule is traceable to a test. Entity shapes and ownership stay in data-model.md. -->
+
+### Invariants
+
+| ID | Invariant (always true) | Enforced by | Test |
+|---|---|---|---|
+| INV-1 | | | |
+
+### Boundary rules
+
+<!-- Allowed routes next to the forbidden ones. A forbidden row names its source: an ADR, a spec or a contract. -->
+
+| ID | From | To | Allowed or forbidden | Via (contract) | Source |
+|---|---|---|---|---|---|
+| BND-1 | | | | | |
+
+### State transitions
+
+| ID | Entity | From | Event | Guard | To | On failure or retry | Idempotency key |
+|---|---|---|---|---|---|---|---|
+| ST-1 | | | | | | | |
+
 ## Failure modes
 
 <!-- Only the ones that can occur. For each: what happens and how the design handles it. -->
